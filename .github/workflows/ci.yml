@@ -335,6 +335,8 @@ jobs:
   # it reports, the traffic attributed to it, and its close on shutdown.
   edge-lab:
     name: edge lab (docker compose e2e)
+    needs: changes
+    if: needs.changes.outputs.edgelab == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
