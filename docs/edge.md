@@ -33,15 +33,77 @@ stored, and the edge says once, per protocol, that they are not attributed yet.
 
 ## Running it
 
-```sh
-netgraph-edge run -server https://netgraph.example:8443 -token-file /etc/netgraph-edge/token \
-    -listeners /etc/netgraph-edge/listeners
-```
+An edge runs either what the server signs for it (a **controlled** edge, the
+way to run one), or listener files on its own disk.
 
 It needs `CAP_NET_ADMIN` (TUN devices, addresses, iptables), `CAP_NET_RAW` (its
-capture of each TUN) and `/dev/net/tun`. It authenticates to the server with
-the **ingest token**, as a sensor does, and appears in the sensor list under
+capture of each TUN) and `/dev/net/tun`. It ships its events with the
+**ingest token**, as a sensor does, and appears in the sensor list under
 `-name`.
+
+### Controlled by the server
+
+Once, on the server: make the controller's signing key, and start the server
+with it.
+
+```sh
+netgraph edge keygen -out /etc/netgraph/edge.key      # prints the public key
+netgraph serve … -edge-key-file /etc/netgraph/edge.key
+```
+
+For each edge, an admin issues an enrollment token and writes its listeners:
+
+```sh
+curl -X POST -H "Authorization: Bearer $ADMIN" https://netgraph.example:8443/api/v1/edges/branch-1/enrollment
+#  {"edge":"branch-1","token":"…","controller_key":"netgraph-edge-controller-key:…"}
+curl -X PUT -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+    https://netgraph.example:8443/api/v1/edges/branch-1/config -d @branch-1.json
+```
+
+`branch-1.json` is `{"listeners": [...]}`, each listener as below, except that
+an option that takes a file (a certificate, a key, a users file) is given as the
+file's **content** under `files`, never as a path:
+
+```json
+{"name": "ssl", "protocol": "anyconnect", "setup_nat": true, "wan": "eth1",
+ "options": {"port": "443", "pool": "10.12.12.0/24", "user": "carol", "password": "…"},
+ "files": {"cert": "-----BEGIN CERTIFICATE-----\n…", "key": "-----BEGIN PRIVATE KEY-----\n…"}}
+```
+
+On the edge, with the controller key and the token:
+
+```sh
+netgraph-edge run -server https://netgraph.example:8443 -token-file /etc/netgraph-edge/token \
+    -name branch-1 -controller-key /etc/netgraph-edge/controller.pub \
+    -enroll-token-file /etc/netgraph-edge/enroll.token
+```
+
+The edge spends the token for its own credential (kept in `-state-dir`,
+default `/var/lib/netgraph-edge`), then fetches its configuration every 30
+seconds. It applies a version only if:
+- the controller's key signed it,
+- it is for this edge's name,
+- it is newer than what the edge runs,
+- every option is one its protocol declares,
+- and no file option arrives as a path.
+
+The files it carries are written under the state directory.
+
+Each version is **commit-confirmed**. The edge applies it, then must confirm it
+with the server within a minute. If it can't (say the new listeners broke its
+own route to the server), it puts the previous version back by itself and
+reports that once it's back in touch. It doesn't try that version again until
+a newer one is pushed. `GET /api/v1/edges` shows each edge's confirmed version
+and any listener that isn't running.
+
+Re-issuing an edge's enrollment revokes its credential: that's how a lost or
+stolen box is cut off. Configurations hold listener secrets, so only an admin
+reads or writes them, and none of this works under `-no-auth`.
+
+### Listener files
+
+Without `-controller-key`, the edge reads `-listeners`
+(default `/etc/netgraph-edge/listeners`).
 
 Each JSON file in `-listeners` is one listener. `options` are exactly the
 options `veepin serve <protocol>` takes (each protocol's page in
@@ -66,7 +128,7 @@ listener stops.
 }
 ```
 
-`SIGHUP` re-reads the directory. A new file starts a listener, a deleted one
+`SIGHUP` re-reads the directory (a controlled edge's own, too). A new file starts a listener, a deleted one
 stops it, and a changed one restarts only that listener.
 Listener files hold keys: keep the directory `0700` and its files `0600`.
 
@@ -118,5 +180,5 @@ This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
   GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
 - Users and groups in the server, with policy compiled to the edge's own
   firewall table.
-- Config the server signs and pushes, so the listener files go away.
-- The web UI for sessions and users.
+- The web UI for edges and users (sessions have a VPN tab), and the edge
+  shipping its events with its own credential rather than the ingest token.

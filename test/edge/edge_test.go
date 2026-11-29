@@ -1,9 +1,11 @@
 //go:build edgelab
 
-// Package edge drives test/edge/compose.yml: real clients of five protocols
-// -- wireguard-go; strongSwan with EAP-MSCHAPv2; openconnect as AnyConnect,
-// GlobalProtect and Fortinet -- connect to netgraph-edge and move TCP through
-// their tunnels to a server behind it, and netgraph is asked who did what.
+// Package edge drives test/edge/compose.yml: netgraph-edge enrolls with the
+// server and runs the listeners the server signs for it; real clients of eight
+// protocols -- wireguard-go; strongSwan with EAP-MSCHAPv2; the OpenVPN
+// reference client; sstpc; openconnect as AnyConnect, GlobalProtect, Fortinet
+// and Pulse -- connect and move TCP through their tunnels to a server behind
+// it, and netgraph is asked who did what.
 //
 //	make edge.lab
 package edge
@@ -98,6 +100,8 @@ func TestEdgeLab(t *testing.T) {
 		compose(t, "down", "-v", "--remove-orphans")
 	})
 	compose(t, "up", "-d")
+	enrollAndConfigure(t)
+	confirmedClean(t)
 
 	// One real client per protocol, each with its own user and pool.
 	want := []struct {

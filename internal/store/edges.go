@@ -1,0 +1,159 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Edge is an enrolled (or enrolling) edge as a person sees it: never its
+// secrets or its configuration.
+type Edge struct {
+	Name             string     `json:"name"`
+	Created          time.Time  `json:"created"`
+	Enrolled         *time.Time `json:"enrolled,omitempty"`
+	AwaitingEnroll   bool       `json:"awaiting_enrollment"`
+	Version          uint64     `json:"version"`
+	Updated          *time.Time `json:"updated,omitempty"`
+	ConfirmedVersion uint64     `json:"confirmed_version"`
+	ConfirmedAt      *time.Time `json:"confirmed_at,omitempty"`
+	Report           string     `json:"report,omitempty"`
+}
+
+// ErrNoEdge is returned for an edge that doesn't exist, or a credential that
+// doesn't match it: the caller can't tell which.
+var ErrNoEdge = errors.New("store: no such edge, or the wrong credential")
+
+func msTime(v sql.NullInt64) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	t := time.UnixMilli(v.Int64).UTC()
+	return &t
+}
+
+// IssueEdgeEnrollment creates the edge, or re-issues its enrollment: the edge
+// may now enroll once with the token whose hash this is. Re-issuing revokes
+// the credential the edge already had, so a lost or stolen edge is cut off by
+// enrolling its replacement.
+func (s *Store) IssueEdgeEnrollment(ctx context.Context, name string, tokenHash []byte) error {
+	now := time.Now().UnixMilli()
+	_, err := s.w.ExecContext(ctx, `INSERT INTO edges (name, created, enroll_hash) VALUES (?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET enroll_hash = excluded.enroll_hash, secret_hash = NULL, enrolled = NULL`,
+		name, now, tokenHash)
+	return err
+}
+
+// EnrollEdge spends the enrollment token whose hash is tokenHash and records
+// the hash of the credential the edge will use from now on.
+func (s *Store) EnrollEdge(ctx context.Context, name string, tokenHash, secretHash []byte) error {
+	res, err := s.w.ExecContext(ctx, `UPDATE edges SET secret_hash = ?, enroll_hash = NULL, enrolled = ?
+		WHERE name = ? AND enroll_hash IS NOT NULL AND enroll_hash = ?`, secretHash, time.Now().UnixMilli(), name, tokenHash)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrNoEdge
+	}
+	return nil
+}
+
+// EdgeAuthorized reports whether secretHash is the edge's credential.
+func (s *Store) EdgeAuthorized(ctx context.Context, name string, secretHash []byte) error {
+	var one int
+	err := s.r.QueryRowContext(ctx, `SELECT 1 FROM edges WHERE name = ? AND secret_hash IS NOT NULL AND secret_hash = ?`, name, secretHash).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNoEdge
+	}
+	return err
+}
+
+// SetEdgeConfig stores the edge's next configuration. sign is given the next
+// version and returns the signed bundle to serve; both happen in one
+// transaction, so versions only go up and each is signed once.
+func (s *Store) SetEdgeConfig(ctx context.Context, name string, sign func(version uint64) ([]byte, error)) (uint64, error) {
+	tx, err := s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck // after Commit, a no-op
+	var v uint64
+	if err := tx.QueryRowContext(ctx, `SELECT version FROM edges WHERE name = ?`, name).Scan(&v); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrNoEdge
+		}
+		return 0, err
+	}
+	signed, err := sign(v + 1)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE edges SET version = ?, config = ?, updated = ? WHERE name = ?`,
+		v+1, signed, time.Now().UnixMilli(), name); err != nil {
+		return 0, err
+	}
+	return v + 1, tx.Commit()
+}
+
+// EdgeConfig returns the signed configuration the edge should run and its
+// version, or a nil config if none was set.
+func (s *Store) EdgeConfig(ctx context.Context, name string) ([]byte, uint64, error) {
+	var cfg []byte
+	var v uint64
+	err := s.r.QueryRowContext(ctx, `SELECT config, version FROM edges WHERE name = ?`, name).Scan(&cfg, &v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, ErrNoEdge
+	}
+	return cfg, v, err
+}
+
+// ConfirmEdge records that the edge runs version, and what it said about it.
+// A confirmation for a version the controller never issued is refused.
+func (s *Store) ConfirmEdge(ctx context.Context, name string, version uint64, report string) error {
+	res, err := s.w.ExecContext(ctx, `UPDATE edges SET confirmed_version = ?, confirmed_at = ?, report = ?
+		WHERE name = ? AND ? <= version`, version, time.Now().UnixMilli(), report, name, version)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("store: edge %q has no version %d", name, version)
+	}
+	return nil
+}
+
+// Edges lists every edge.
+func (s *Store) Edges(ctx context.Context) ([]Edge, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT name, created, enrolled, enroll_hash IS NOT NULL, version, updated,
+		confirmed_version, confirmed_at, report FROM edges ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Edge{}
+	for rows.Next() {
+		var e Edge
+		var created int64
+		var enrolled, updated, confirmed sql.NullInt64
+		if err := rows.Scan(&e.Name, &created, &enrolled, &e.AwaitingEnroll, &e.Version, &updated, &e.ConfirmedVersion, &confirmed, &e.Report); err != nil {
+			return nil, err
+		}
+		e.Created = time.UnixMilli(created).UTC()
+		e.Enrolled, e.Updated, e.ConfirmedAt = msTime(enrolled), msTime(updated), msTime(confirmed)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// DeleteEdge removes an edge, its credential and its configuration.
+func (s *Store) DeleteEdge(ctx context.Context, name string) error {
+	res, err := s.w.ExecContext(ctx, `DELETE FROM edges WHERE name = ?`, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrNoEdge
+	}
+	return nil
+}

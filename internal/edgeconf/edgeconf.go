@@ -1,0 +1,235 @@
+// Package edgeconf is the configuration a controller (netgraph serve) signs and
+// an edge (netgraph-edge) applies: which VPN listeners the edge runs, and with
+// what. The server and the edge both import it; it imports neither vpn/ nor
+// the store, so the server never links a protocol and the edge never links
+// SQLite.
+//
+// What a bundle can do is the edge's whole remote attack surface, so it is
+// deliberately small:
+//
+//   - It names listeners: a protocol, its options, whether to NAT the tunnel
+//     out of a named interface. Nothing in it runs a command.
+//   - It names no paths. A protocol option that takes a file (a certificate, a
+//     key, a users file) is carried as the file's content in Files, and the
+//     edge writes it into its own state directory. Options are checked against
+//     each protocol's declared options on the edge, which refuses a file option
+//     passed as a path.
+//   - It is signed with the controller's Ed25519 key, and names the edge it is
+//     for and a version that only goes up. An edge applies only a bundle its
+//     enrolled controller signed, for it, newer than what it runs.
+package edgeconf
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Bundle is what one edge is told to run.
+type Bundle struct {
+	Edge      string     `json:"edge"`
+	Version   uint64     `json:"version"`
+	Issued    time.Time  `json:"issued"`
+	Listeners []Listener `json:"listeners"`
+}
+
+// Listener is one VPN listener.
+type Listener struct {
+	Name     string `json:"name"`
+	Protocol string `json:"protocol"`
+	// SetupNAT has the edge address the TUN, enable forwarding and NAT the
+	// tunnel subnet out of WAN, with rules tagged with the listener's name.
+	SetupNAT bool   `json:"setup_nat,omitempty"`
+	WAN      string `json:"wan,omitempty"`
+	// Options are the protocol's options, as `veepin serve <protocol>` takes
+	// them, except those that name a file.
+	Options map[string]string `json:"options,omitempty"`
+	// Files are the contents of the options that name a file, by option key.
+	Files map[string]string `json:"files,omitempty"`
+}
+
+// Signed is a bundle as served: its exact bytes and the controller's signature
+// over them. The edge verifies the bytes before it parses them.
+type Signed struct {
+	Bundle []byte `json:"bundle"`
+	Sig    []byte `json:"sig"`
+}
+
+// Limits on a bundle. They bound what an edge parses and writes to disk, and
+// are far past what an appliance needs.
+const (
+	MaxListeners   = 64
+	MaxOptions     = 64
+	MaxValueBytes  = 4 << 10
+	MaxFileBytes   = 256 << 10
+	MaxBundleBytes = 4 << 20
+)
+
+// domain separates these signatures from anything else the key might sign.
+const domain = "netgraph-edge-config-v1\n"
+
+var (
+	nameRE   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	protoRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	keyRE    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+	ifaceRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$`)
+	edgeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+)
+
+// ValidEdgeName reports whether s can name an edge.
+func ValidEdgeName(s string) bool { return edgeName.MatchString(s) }
+
+// Validate checks a bundle's shape: names, sizes and the characters values may
+// hold. It cannot know a protocol's options, which only the edge's registry
+// does; the edge checks those before it applies anything (see CheckOptions in
+// internal/edge).
+func (b Bundle) Validate() error {
+	if !ValidEdgeName(b.Edge) {
+		return fmt.Errorf("edge name %q is not valid", b.Edge)
+	}
+	if len(b.Listeners) > MaxListeners {
+		return fmt.Errorf("%d listeners, more than %d", len(b.Listeners), MaxListeners)
+	}
+	seen := map[string]bool{}
+	for _, l := range b.Listeners {
+		if !nameRE.MatchString(l.Name) {
+			return fmt.Errorf("listener name %q: lowercase letters, digits and dashes, starting with a letter, at most 32", l.Name)
+		}
+		if seen[l.Name] {
+			return fmt.Errorf("listener %q is named twice", l.Name)
+		}
+		seen[l.Name] = true
+		if !protoRE.MatchString(l.Protocol) {
+			return fmt.Errorf("listener %q: protocol %q is not valid", l.Name, l.Protocol)
+		}
+		if l.WAN != "" && !ifaceRE.MatchString(l.WAN) {
+			return fmt.Errorf("listener %q: wan %q is not an interface name", l.Name, l.WAN)
+		}
+		if l.SetupNAT && l.WAN == "" {
+			return fmt.Errorf("listener %q: setup_nat needs wan", l.Name)
+		}
+		if len(l.Options)+len(l.Files) > MaxOptions {
+			return fmt.Errorf("listener %q: more than %d options", l.Name, MaxOptions)
+		}
+		for k, v := range l.Options {
+			if !keyRE.MatchString(k) {
+				return fmt.Errorf("listener %q: option %q is not valid", l.Name, k)
+			}
+			if len(v) > MaxValueBytes || strings.ContainsAny(v, "\x00\r\n") {
+				return fmt.Errorf("listener %q: option %q: at most %d bytes on one line", l.Name, k, MaxValueBytes)
+			}
+			if _, dup := l.Files[k]; dup {
+				return fmt.Errorf("listener %q: %q is both an option and a file", l.Name, k)
+			}
+		}
+		for k, v := range l.Files {
+			if !keyRE.MatchString(k) {
+				return fmt.Errorf("listener %q: file option %q is not valid", l.Name, k)
+			}
+			if len(v) > MaxFileBytes || strings.ContainsRune(v, 0) {
+				return fmt.Errorf("listener %q: file %q: at most %d bytes of text", l.Name, k, MaxFileBytes)
+			}
+		}
+	}
+	return nil
+}
+
+// Sign validates b and signs it with the controller's key.
+func Sign(key ed25519.PrivateKey, b Bundle) (Signed, error) {
+	if err := b.Validate(); err != nil {
+		return Signed{}, err
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return Signed{}, err
+	}
+	if len(raw) > MaxBundleBytes {
+		return Signed{}, fmt.Errorf("bundle is %d bytes, more than %d", len(raw), MaxBundleBytes)
+	}
+	return Signed{Bundle: raw, Sig: ed25519.Sign(key, append([]byte(domain), raw...))}, nil
+}
+
+// Errors from Open that the edge acts on differently.
+var (
+	ErrSignature = errors.New("edgeconf: the signature does not verify under the controller's key")
+	ErrOtherEdge = errors.New("edgeconf: the bundle is for another edge")
+)
+
+// Open verifies s under the controller's key and returns the bundle, which
+// must be for edge and pass Validate. Whether its version is newer than what
+// the edge runs is the edge's to decide.
+func Open(key ed25519.PublicKey, s Signed, edge string) (Bundle, error) {
+	if len(s.Bundle) > MaxBundleBytes {
+		return Bundle{}, fmt.Errorf("edgeconf: bundle is %d bytes, more than %d", len(s.Bundle), MaxBundleBytes)
+	}
+	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, append([]byte(domain), s.Bundle...), s.Sig) {
+		return Bundle{}, ErrSignature
+	}
+	var b Bundle
+	if err := json.Unmarshal(s.Bundle, &b); err != nil {
+		return Bundle{}, fmt.Errorf("edgeconf: %w", err)
+	}
+	if b.Edge != edge {
+		return Bundle{}, ErrOtherEdge
+	}
+	if err := b.Validate(); err != nil {
+		return Bundle{}, fmt.Errorf("edgeconf: %w", err)
+	}
+	return b, nil
+}
+
+// Key files hold one line: a prefix that says what the key is, and the key in
+// base64. The private key file holds the 32-byte seed.
+const (
+	privPrefix = "netgraph-edge-signing-key:"
+	pubPrefix  = "netgraph-edge-controller-key:"
+)
+
+// GenerateKey makes a controller signing key and returns the contents of its
+// private key file and of the public key file each edge is given.
+func GenerateKey() (private, public string, err error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	return privPrefix + base64.StdEncoding.EncodeToString(priv.Seed()) + "\n",
+		pubPrefix + base64.StdEncoding.EncodeToString(pub) + "\n", nil
+}
+
+// ParsePrivateKey reads a private key file's contents.
+func ParsePrivateKey(text string) (ed25519.PrivateKey, error) {
+	seed, err := parseKey(text, privPrefix, ed25519.SeedSize)
+	if err != nil {
+		return nil, err
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
+}
+
+// ParsePublicKey reads a public key file's contents.
+func ParsePublicKey(text string) (ed25519.PublicKey, error) {
+	b, err := parseKey(text, pubPrefix, ed25519.PublicKeySize)
+	return ed25519.PublicKey(b), err
+}
+
+// PublicKeyText is the public key file's contents for a private key.
+func PublicKeyText(key ed25519.PrivateKey) string {
+	return pubPrefix + base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)) + "\n"
+}
+
+func parseKey(text, prefix string, size int) ([]byte, error) {
+	s, ok := strings.CutPrefix(strings.TrimSpace(text), prefix)
+	if !ok {
+		return nil, fmt.Errorf("edgeconf: not a %s file", strings.TrimSuffix(prefix, ":"))
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b) != size {
+		return nil, fmt.Errorf("edgeconf: %s holds no %d-byte key", strings.TrimSuffix(prefix, ":"), size)
+	}
+	return b, nil
+}

@@ -74,6 +74,8 @@ func main() {
 		err = runBookmark(os.Args[2:])
 	case "incident":
 		err = runIncident(os.Args[2:])
+	case "edge":
+		err = runEdge(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "netgraph: unknown command %q\n\n", os.Args[1])
 		usage()
@@ -108,6 +110,7 @@ commands:
   archive    read the long-term archive
   ask        answer a question from recorded evidence, with citations
   mcp        serve read-only tools to an AI assistant, on stdin and stdout
+  edge       make the key that signs netgraph-edge configuration
   note       add a timestamped note to the Flight Recorder rail
   bookmark   mark a moment
   incident   list, show, autopsy, export or resolve saved investigations

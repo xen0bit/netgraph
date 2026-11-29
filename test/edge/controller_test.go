@@ -1,0 +1,144 @@
+//go:build edgelab
+
+package edge
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xen0bit/netgraph/internal/edgeconf"
+)
+
+// compose.yml's x-wg-keys, which the WireGuard listener needs.
+const (
+	wgServerPrivate = "+IRmjL6NRpthikeXn+jGUJNLe1ZJKQaqeWubiG9+GHs="
+	wgClientPublic  = clientKey
+	wgPSK           = "cjldFdAmi69yIFhc0Sms/5Yz6boVXkMZbMJl+RzzMZM="
+)
+
+func adminCall(method, path string, body any) ([]byte, error) {
+	var rd *bytes.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	} else {
+		rd = bytes.NewReader(nil)
+	}
+	req, _ := http.NewRequest(method, api+path, rd)
+	req.Header.Set("Authorization", "Bearer "+readToken) // with no admin token, the read token is the admin's
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var out bytes.Buffer
+	_, _ = out.ReadFrom(resp.Body)
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, out.String())
+	}
+	return out.Bytes(), nil
+}
+
+func fileFrom(t *testing.T, svc, path string) string {
+	t.Helper()
+	return compose(t, "exec", "-T", svc, "cat", path)
+}
+
+// labListeners is the edge's whole configuration, as a person would write
+// it at the server: certificates and user lists travel as content.
+func labListeners(t *testing.T, wan string) []edgeconf.Listener {
+	cert, key := fileFrom(t, "anyconnect-client", "/pki/server.crt"), fileFrom(t, "anyconnect-client", "/pki/server.key")
+	tls := func() map[string]string { return map[string]string{"cert": cert, "key": key} }
+	nat := func(l edgeconf.Listener) edgeconf.Listener { l.SetupNAT, l.WAN = true, wan; return l }
+	return []edgeconf.Listener{
+		nat(edgeconf.Listener{Name: "office", Protocol: "wireguard", Options: map[string]string{
+			"private-key": wgServerPrivate, "address": "10.10.10.1/24", "listen-port": "51820", "tun": "wg-office",
+			"peer-public-key": wgClientPublic, "peer-preshared-key": wgPSK, "peer-allowed-ips": "10.10.10.2/32"}}),
+		nat(edgeconf.Listener{Name: "remote", Protocol: "ikev2", Options: map[string]string{
+			"psk": "edge-lab-psk", "id": "vpn.example.com", "public": "198.18.1.10", "pool": "10.11.11.0/24",
+			"tun": "ike-remote", "dpd-delay": "3", "dpd-timeout": "6"},
+			Files: map[string]string{"eap-users": "alice:wonderland\n"}}),
+		nat(edgeconf.Listener{Name: "ssl", Protocol: "anyconnect", Options: map[string]string{
+			"user": "carol", "password": "letmein", "port": "8443", "pool": "10.12.12.0/24", "tun": "ac-ssl"}, Files: tls()}),
+		nat(edgeconf.Listener{Name: "gp", Protocol: "gp", Options: map[string]string{
+			"user": "dave", "pass": "opensesame", "port": "443", "esp-port": "4501", "public": "198.18.1.10",
+			"pool": "10.13.13.0/24", "tun": "gp-gp"}, Files: tls()}),
+		nat(edgeconf.Listener{Name: "forti", Protocol: "fortinet", Options: map[string]string{
+			"user": "erin", "pass": "swordfish", "port": "10443", "no-dtls": "true", "pool": "10.14.14.0/24", "tun": "ft-forti"},
+			Files: tls()}),
+		nat(edgeconf.Listener{Name: "ovpn", Protocol: "openvpn", Options: map[string]string{
+			"port": "1194", "pool": "10.15.15.0/24", "tun": "ov-ovpn"},
+			Files: map[string]string{
+				"ca":   fileFrom(t, "openvpn-client", "/pki/ovpn-ca.crt"),
+				"cert": fileFrom(t, "openvpn-client", "/pki/ovpn-server.crt"),
+				"key":  fileFrom(t, "openvpn-client", "/pki/ovpn-server.key")}}),
+		nat(edgeconf.Listener{Name: "sstp", Protocol: "sstp", Options: map[string]string{
+			"user": "grace", "password": "hopper", "port": "4443", "pool": "10.16.16.0/24", "tun": "st-sstp"}, Files: tls()}),
+		nat(edgeconf.Listener{Name: "pulse", Protocol: "pulse", Options: map[string]string{
+			"user": "heidi", "pass": "trustno1", "port": "9443", "no-esp": "true", "public": "198.18.1.10",
+			"pool": "10.17.17.0/24", "tun": "pl-pulse"}, Files: tls()}),
+	}
+}
+
+// enrollAndConfigure does what a person does for a new edge: issue its
+// enrollment token, write its listeners, and hand the token to the box.
+func enrollAndConfigure(t *testing.T) {
+	t.Helper()
+	waitFor(t, "the server's API", time.Minute, func() bool { _, err := sessions(); return err == nil })
+	var wan string
+	waitFor(t, "the edge to find its WAN", time.Minute, func() bool {
+		out, err := composeErr("exec", "-T", "edge", "cat", "/run/wan")
+		wan = strings.TrimSpace(out)
+		return err == nil && wan != ""
+	})
+	b, err := adminCall("POST", "/api/v1/edges/edge-lab/enrollment", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issued struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(b, &issued); err != nil || issued.Token == "" {
+		t.Fatalf("enrollment: %s, %v", b, err)
+	}
+	if _, err := adminCall("PUT", "/api/v1/edges/edge-lab/config", map[string]any{"listeners": labListeners(t, wan)}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("docker", "compose", "-f", "compose.yml", "exec", "-T", "edge", "sh", "-c", "cat > /run/enroll.token")
+	cmd.Stdin = strings.NewReader(issued.Token + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("handing the edge its token: %v\n%s", err, out)
+	}
+}
+
+type edgeRow struct {
+	Name             string `json:"name"`
+	ConfirmedVersion uint64 `json:"confirmed_version"`
+	Report           string `json:"report"`
+}
+
+// confirmedClean waits for the edge to confirm version 1 with every listener
+// running.
+func confirmedClean(t *testing.T) {
+	t.Helper()
+	var last edgeRow
+	waitFor(t, "the edge to confirm its configuration", time.Minute, func() bool {
+		b, err := adminCall("GET", "/api/v1/edges", nil)
+		var rows []edgeRow
+		if err != nil || json.Unmarshal(b, &rows) != nil || len(rows) != 1 {
+			return false
+		}
+		last = rows[0]
+		return last.ConfirmedVersion == 1
+	})
+	if last.Report != `{"errors":{}}` && last.Report != `{"errors":null}` {
+		t.Errorf("the edge confirmed version 1 with errors: %s", last.Report)
+	}
+}

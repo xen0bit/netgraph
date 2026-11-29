@@ -27,6 +27,7 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -126,6 +127,20 @@ func New(cfg Config) *Edge {
 
 // Reload reconciles the listeners to the directory again: the SIGHUP path.
 func (e *Edge) Reload() error { return e.mgr.Apply() }
+
+// ApplyListeners reconciles the listeners to the directory and returns each
+// one that isn't running, with why, by name: what a controlled edge reports
+// when it confirms a configuration.
+func (e *Edge) ApplyListeners() map[string]string {
+	_ = e.mgr.Apply() // its error names the same listeners Status does
+	errs := map[string]string{}
+	for _, st := range e.mgr.All() {
+		if st.State != "running" && st.State != "building" {
+			errs[st.Name] = strings.TrimSpace(st.State + ": " + st.Error)
+		}
+	}
+	return errs
+}
 
 // Listeners reports each listener's state.
 func (e *Edge) Listeners() []supervisor.Status { return e.mgr.All() }

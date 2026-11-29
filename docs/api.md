@@ -104,6 +104,14 @@ are unix milliseconds.
 | `POST /api/v1/agent/events` | host-agent process/connection/actual batch; agent token |
 | `GET /api/v1/agent/policy` | active policy, profile and mode for an agent; agent token |
 | `GET /api/v1/vpn/sessions` | `[{id, sensor, listener, protocol, user, auth, name, prefixes, outer, start, end, reason, flows, bytes_out, bytes_in}]`: the VPN sessions edges reported that overlap the window, newest first (`limit`, default 500). `user` is the identity the handshake proved and `auth` how (`public-key`, `certificate`, `eap-mschapv2`, `password`, `password+totp` or `psk`), `prefixes` the inner addresses the session held, `outer` where it connected from; `end` is absent while it is open. `flows` and the bytes are the connections attributed to it ([edge.md](edge.md)) |
+| `GET /api/v1/edges` | `[{name, created, enrolled, awaiting_enrollment, version, updated, confirmed_version, confirmed_at, report}]`: enrolled edges, the configuration version each was given and the one it confirmed, and what it said (`report`: listeners that aren't running, by name, or why it refused or rolled back a version). Never a configuration or a credential. Viewer |
+| `POST /api/v1/edges/{name}/enrollment` | creates the edge, or re-enrolls it (revoking its credential): `{edge, token, controller_key}`. The token is shown once and spent by the edge. Admin; `403` under `-no-auth`, `503` without `-edge-key-file` |
+| `GET /api/v1/edges/{name}/config` | the configuration as written: `{edge, version, issued, listeners}`. It holds listener keys and passwords. Admin |
+| `PUT /api/v1/edges/{name}/config` | body `{listeners: [{name, protocol, setup_nat, wan, options, files}]}`: the next version, validated and signed. `options` are the protocol's (`veepin serve <protocol>`'s flags), except those that take a file, whose content goes in `files` by the same key. `{version}`, or `400`/`404`. Admin |
+| `DELETE /api/v1/edges/{name}` | forgets the edge, its credential and its configuration. `204`. Admin |
+| `POST /api/v1/edge/enroll` | the edge's: `{edge, token}` → `{credential}`, once per token |
+| `GET /api/v1/edge/config` | the edge's, with its credential as a bearer token and `X-Netgraph-Sensor`: the signed configuration `{bundle, sig}`, or `204` |
+| `POST /api/v1/edge/confirm` | the edge's: `{version, errors}` once it runs a version (or refused or rolled one back). `409` for a version never issued |
 | `GET /api/v1/agents` | optional host agents with counts |
 | `GET /api/v1/agents/{name}/processes` | an agent's latest processes |
 | `GET /api/v1/agents/{name}/connections` | an agent's latest process-attributed connections with `predicted`, `scope` (`host`, `process` or `default`: what decided it) and `actual` (`deny` only when the agent dropped it) |
