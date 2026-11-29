@@ -159,9 +159,15 @@ only an admin reads or writes them, the store keeps credentials as hashes, and
 none of it is archived or logged. An edge without `-controller-key` still reads
 listener files from its own disk.
 
+**VPN users are kept as verifiers, and groups never reach an edge.** The
+server stores a bcrypt verifier per user, never a password, so only protocols
+that check a password the client sends can take users from it (`users_from`);
+it refuses MS-CHAPv2 ones. It expands `users_from` and `group:NAME` into the
+bundle when it signs, and re-signs every edge that refers to users when one
+changes. No route returns a verifier.
+
 Planned, not yet in force: nothing past TLS and a protocol's own handshake is
-reachable before authentication; users and groups at the server, so a policy can
-name a group. AI stays read-only over all of it.
+reachable before authentication. AI stays read-only over all of it.
 
 ## Checks before a commit
 

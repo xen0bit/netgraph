@@ -33,6 +33,8 @@ func (s *Server) registerEdgeRoutes() {
 	s.mux.Handle("PUT /api/v1/edges/{id}/config", s.require(RoleAdmin, s.putEdgeConfig))
 	s.mux.Handle("DELETE /api/v1/edges/{id}", s.require(RoleAdmin, s.deleteEdge))
 
+	s.registerVPNUserRoutes()
+
 	s.mux.HandleFunc("POST /api/v1/edge/enroll", s.edgeEnroll)
 	s.mux.HandleFunc("GET /api/v1/edge/config", s.edgeFetchConfig)
 	s.mux.HandleFunc("POST /api/v1/edge/confirm", s.edgeConfirm)
@@ -101,49 +103,40 @@ func (s *Server) issueEdgeEnrollment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"edge": name, "token": tok, "controller_key": edgeconf.PublicKeyText(s.cfg.EdgeKey)})
 }
 
-// edgeConfigBody is what a person writes: the listeners. The server fills in
-// the edge, version and time, validates and signs.
-type edgeConfigBody struct {
-	Listeners []edgeconf.Listener `json:"listeners"`
-}
-
 func (s *Server) putEdgeConfig(w http.ResponseWriter, r *http.Request) {
 	name, ok := s.edgeName(w, r)
 	if !ok || s.noEdgeKey(w) {
 		return
 	}
-	var body edgeConfigBody
+	// The body is a draft: listeners, which may take their users from the
+	// server (users_from) and name groups in access rules. The server expands
+	// those, fills in the edge, version and time, validates and signs.
+	var body edgeDraft
 	if !jsonBody(w, r, edgeconf.MaxBundleBytes, &body) {
 		return
 	}
 	if body.Listeners == nil {
-		body.Listeners = []edgeconf.Listener{}
+		body.Listeners = []draftListener{}
 	}
-	draft := edgeconf.Bundle{Edge: name, Listeners: body.Listeners}
-	if err := draft.Validate(); err != nil {
-		httpError(w, http.StatusBadRequest, err)
-		return
-	}
-	v, err := s.cfg.Store.SetEdgeConfig(r.Context(), name, func(v uint64) ([]byte, error) {
-		draft.Version, draft.Issued = v, time.Now().UTC()
-		signed, err := edgeconf.Sign(s.cfg.EdgeKey, draft)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(signed)
-	})
-	if errors.Is(err, store.ErrNoEdge) {
+	raw, _ := json.Marshal(body)
+	v, err := s.cfg.Store.SetEdgeConfig(r.Context(), name, raw, s.signer(r.Context(), name, true))
+	var bad badRequest
+	switch {
+	case errors.Is(err, store.ErrNoEdge):
 		httpError(w, http.StatusNotFound, fmt.Errorf("no edge %q: enroll it first", name))
 		return
-	}
-	if err != nil {
+	case errors.As(err, &bad):
+		httpError(w, http.StatusBadRequest, bad.error)
+		return
+	case err != nil:
 		s.fail(w, err)
 		return
 	}
 	writeJSON(w, map[string]uint64{"version": v})
 }
 
-// getEdgeConfig returns the configuration as written, so a person can edit it.
+// getEdgeConfig returns the configuration as a person wrote it, users_from
+// and groups unexpanded, with the version and time of its last signing.
 func (s *Server) getEdgeConfig(w http.ResponseWriter, r *http.Request) {
 	name, ok := s.edgeName(w, r)
 	if !ok || s.noEdgeKey(w) {
@@ -158,21 +151,35 @@ func (s *Server) getEdgeConfig(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	if raw == nil {
-		writeJSON(w, edgeconf.Bundle{Edge: name, Listeners: []edgeconf.Listener{}})
-		return
+	out := struct {
+		Edge      string          `json:"edge"`
+		Version   uint64          `json:"version"`
+		Issued    *time.Time      `json:"issued,omitempty"`
+		Listeners []draftListener `json:"listeners"`
+	}{Edge: name, Listeners: []draftListener{}}
+	if raw != nil {
+		var signed edgeconf.Signed
+		var b edgeconf.Bundle
+		if err := json.Unmarshal(raw, &signed); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if err := json.Unmarshal(signed.Bundle, &b); err != nil {
+			s.fail(w, err)
+			return
+		}
+		out.Version, out.Issued = b.Version, &b.Issued
+		for _, l := range b.Listeners {
+			out.Listeners = append(out.Listeners, draftListener{Listener: l})
+		}
 	}
-	var signed edgeconf.Signed
-	var b edgeconf.Bundle
-	if err := json.Unmarshal(raw, &signed); err != nil {
-		s.fail(w, err)
-		return
+	if draft, err := s.cfg.Store.EdgeDraft(r.Context(), name); err == nil && draft != nil {
+		var d edgeDraft
+		if err := json.Unmarshal(draft, &d); err == nil {
+			out.Listeners = d.Listeners
+		}
 	}
-	if err := json.Unmarshal(signed.Bundle, &b); err != nil {
-		s.fail(w, err)
-		return
-	}
-	writeJSON(w, b)
+	writeJSON(w, out)
 }
 
 func (s *Server) deleteEdge(w http.ResponseWriter, r *http.Request) {

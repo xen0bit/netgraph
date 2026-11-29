@@ -70,28 +70,33 @@ func (s *Store) EdgeAuthorized(ctx context.Context, name string, secretHash []by
 	return err
 }
 
-// SetEdgeConfig stores the edge's next configuration. sign is given the next
-// version and returns the signed bundle to serve; both happen in one
-// transaction, so versions only go up and each is signed once.
-func (s *Store) SetEdgeConfig(ctx context.Context, name string, sign func(version uint64) ([]byte, error)) (uint64, error) {
+// SetEdgeConfig stores the edge's next configuration: draft, what a person
+// wrote, and the signed bundle sign makes from it for the next version. Both
+// happen in one transaction, so versions only go up and each is signed once.
+// A nil draft keeps the one stored: a re-signing after users changed.
+func (s *Store) SetEdgeConfig(ctx context.Context, name string, draft []byte, sign func(version uint64, draft []byte) ([]byte, error)) (uint64, error) {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck // after Commit, a no-op
 	var v uint64
-	if err := tx.QueryRowContext(ctx, `SELECT version FROM edges WHERE name = ?`, name).Scan(&v); err != nil {
+	var stored []byte
+	if err := tx.QueryRowContext(ctx, `SELECT version, draft FROM edges WHERE name = ?`, name).Scan(&v, &stored); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, ErrNoEdge
 		}
 		return 0, err
 	}
-	signed, err := sign(v + 1)
+	if draft == nil {
+		draft = stored
+	}
+	signed, err := sign(v+1, draft)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE edges SET version = ?, config = ?, updated = ? WHERE name = ?`,
-		v+1, signed, time.Now().UnixMilli(), name); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE edges SET version = ?, config = ?, draft = ?, updated = ? WHERE name = ?`,
+		v+1, signed, draft, time.Now().UnixMilli(), name); err != nil {
 		return 0, err
 	}
 	return v + 1, tx.Commit()
@@ -107,6 +112,34 @@ func (s *Store) EdgeConfig(ctx context.Context, name string) ([]byte, uint64, er
 		return nil, 0, ErrNoEdge
 	}
 	return cfg, v, err
+}
+
+// EdgeDraft returns what a person last wrote for the edge, or nil.
+func (s *Store) EdgeDraft(ctx context.Context, name string) ([]byte, error) {
+	var d []byte
+	err := s.r.QueryRowContext(ctx, `SELECT draft FROM edges WHERE name = ?`, name).Scan(&d)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoEdge
+	}
+	return d, err
+}
+
+// EdgesWithDrafts names the edges that have a draft to re-sign.
+func (s *Store) EdgesWithDrafts(ctx context.Context) ([]string, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT name FROM edges WHERE draft IS NOT NULL ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 // ConfirmEdge records that the edge runs version, and what it said about it.

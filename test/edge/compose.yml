@@ -143,7 +143,7 @@ services:
     cap_add: [NET_ADMIN]
     devices: ["/dev/net/tun:/dev/net/tun"]
     entrypoint: ["/bin/sh", "/client.sh"]
-    environment: { PROTOCOL: anyconnect, PORT: "8443", USER: carol, PASS: letmein, IPERF_PORT: "5203" }
+    environment: { PROTOCOL: anyconnect, PORT: "8443", USER: carol, PASS: letmein-now, IPERF_PORT: "5203" }
     volumes: &oc-volumes
       - pki:/pki:ro
       - ./scripts/openconnect-client.sh:/client.sh:ro
