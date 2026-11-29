@@ -434,11 +434,14 @@ func TestAModelElsewhereAsksFirst(t *testing.T) {
 	// Off by default: a question is answered without it.
 	s.run(chromedp.SendKeys(`#ask-q`, "hello"+kb.Enter, chromedp.ByQuery))
 	s.waitFor("the question", `window.__llm.length === 1 && window.__llm[0] === false`)
-	s.run(chromedp.Click(`#ask-llm`, chromedp.ByQuery))
+	// The answer renders above the option and moves it: wait for it, and click
+	// the element itself rather than where it was.
+	s.waitFor("the answer", `!!document.querySelector("#ask-answer .cite")`)
+	s.eval(`document.querySelector("#ask-llm").click()`, nil)
 	s.waitFor("the warning", `document.querySelector("#input-dialog").open && document.querySelector("#input-dialog-title").textContent.includes("api.example.com")`)
 	s.run(chromedp.Click(`#input-dialog button[value="cancel"]`, chromedp.ByQuery))
 	s.waitFor("it off again", `!document.querySelector("#ask-llm").checked && document.querySelector("#ask-llm-warn").hidden`)
-	s.run(chromedp.Click(`#ask-llm`, chromedp.ByQuery))
+	s.eval(`document.querySelector("#ask-llm").click()`, nil)
 	s.waitFor("the warning", `document.querySelector("#input-dialog").open`)
 	s.run(chromedp.Click(`#input-dialog-ok`, chromedp.ByQuery))
 	s.waitFor("it on, and saying so", `document.querySelector("#ask-llm").checked && !document.querySelector("#ask-llm-warn").hidden`)

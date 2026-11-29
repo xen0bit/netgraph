@@ -4,7 +4,7 @@
 
 | Path | |
 |---|---|
-| `cmd/netgraph-sensor` | the router agent. Must never import SQLite, d2 or the TUI libraries: `deps_test.go` enforces it (modernc SQLite does not build for MIPS, d2 adds ~20 MB) |
+| `cmd/netgraph-sensor` | the router agent. Must never import SQLite, d2, the TUI libraries or `vpn/`: `deps_test.go` enforces it (modernc SQLite does not build for MIPS, d2 adds ~20 MB) |
 | `cmd/netgraph` | server, CLI, TUI |
 | `cmd/netgraph-agent` | the optional host agent (Linux, macOS, Windows): one file of setup per platform |
 | `internal/agent` | the agent protocol, runner and shared socket handling; `linux`, `darwin` and `windows` scanners (their parsers build and are tested on every platform), `enforce` (nftables) |
@@ -28,6 +28,7 @@
 | `internal/testutil` | scripted pcap scenarios built with real implementations |
 | `web/` | the browser UI (`src/`; `make web.build` assembles `dist/`) |
 | `test/lab` | the Docker lab |
+| `vpn/` | veepin: sixteen VPN protocols, client and server, in pure Go, the future `netgraph-edge` data plane. Its own `AGENTS.md`, `README.md` and `doc/`; Docker interop cells in `vpn/tests/interop` (`make vpn.interop`); `vpn/nm` is a separate module (the NetworkManager plugin) |
 | `deploy/`, `packaging/` | Dockerfiles, compose files, systemd units, OpenWrt init |
 
 ## Building
@@ -107,6 +108,33 @@ the script, and then:
 `NETGRAPH_LAB_KEEP=1` leaves the lab running (server on
 `127.0.0.1:18443`, read token `lab-read-token`). `NETGRAPH_SHOTS=dir`
 keeps the browser screenshots.
+
+### What CI runs
+
+A pull request runs only what its change can affect. `internal/ci/affected`
+reads the diff against the PR's base and the package graph. A package is
+affected if a file in it changed, or if it or its tests import one that did.
+From that it decides which binaries are affected, and which slow jobs have an
+input the change touched:
+
+- **Tests:** only the affected packages, on the pinned Go only.
+- **Cross-builds:** only the affected binaries, on every target each ships to.
+- **Labs:** `test/lab` for sensor, store, API and web changes; `test/edge` for
+  the edge, the server side of it, and the interop images its clients come from.
+- **Browser, agent, BPF, Docker images and the release dry run:** only when
+  their own inputs changed.
+- **vpn/ interop:** only the shards of the protocols a change reaches. Shared
+  vpn/ code (the data plane, the client and server framework, shared crypto,
+  the harness) runs every shard.
+
+A change to `go.mod`, `go.sum`, the Makefile, `.golangci.yml`, `ci.yml` or the
+tool itself runs everything, as do pushes to main, the weekly schedule and
+manual runs. So a mistake in the mapping can quiet a pull request, but never
+main. To see what a change would run:
+
+```sh
+go run ./internal/ci/affected -base main
+```
 
 ## Releasing
 
