@@ -80,16 +80,12 @@ was proved.
 | AnyConnect | CONNECT assigns an address, after the password login | the username (`password`) | the tunnel's connection ends and the address returns to the pool |
 | GlobalProtect | the login assigns an address | the username (`password`) | the tunnel ends, or a login that never brought one up expires (`expired`) |
 | Fortinet | the login (and second factor, if configured) is granted | the username (`password`, or `password+totp`) | the tunnel ends, or its DTLS start fails |
-| IKEv2 | IKE_AUTH assigns an address | the EAP username (`eap-mschapv2`), or the IKE identity a certificate matched (`certificate`) or the PSK covered (`psk`) | the peer's Delete ends the IKE SA and its lease goes back to the pool; or the listener stops. An IKE SA rekey moves the session with the lease |
+| IKEv2 | IKE_AUTH assigns an address | the EAP username (`eap-mschapv2`), or the IKE identity a certificate matched (`certificate`) or the PSK covered (`psk`) | the peer's Delete ends the IKE SA and its lease goes back to the pool; or a peer silent through the liveness checks (`dpd-delay`, `dpd-timeout`: 30 s and 150 s by default) is ended (`unreachable`, timed at its last authenticated packet); or the listener stops. An IKE SA rekey moves the session with the lease |
 
 `auth` says how far to trust `user`. Under a PSK every client shares one key,
 so `user` is whatever IKE identity a key-holder chose to send. Under
 `public-key`, `certificate` and `eap-mschapv2`, the client proved `user`
 individually.
-
-**Known gap:** the IKEv2 server doesn't yet detect a client that disappears
-without sending a Delete (a laptop that sleeps or loses its network). That
-client's session, and its lease, stay open until the listener restarts.
 
 Every open session closes as `shutdown` when the edge stops. A flow is
 attributed only to a session on the same edge, by address and time: a flow
@@ -112,7 +108,7 @@ Sessions follow the raw records for retention, and `db purge` removes them.
 This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
 
 - Sessions for the other protocols (OpenVPN, SSTP, Ivanti, SoftEther, Cisco
-  IPsec, L2TP, SSH, Nebula, MASQUE, L2TPv3), and dead-peer detection for IKEv2.
+  IPsec, L2TP, SSH, Nebula, MASQUE, L2TPv3).
 - One port for every TLS protocol. Each listener has its own port today, and a
   GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
 - Users and groups in the server, with policy compiled to the edge's own

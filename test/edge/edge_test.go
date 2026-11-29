@@ -84,7 +84,7 @@ func sessions() ([]session, error) {
 // each session is the identity its handshake proved (a WireGuard key; an EAP
 // username, not the IKE identity), at the address the listener gave it, from
 // where it dialled; the TCP it moved through the tunnel is attributed to it;
-// and stopping the edge closes it.
+// a client that vanishes is noticed; and stopping the edge closes the rest.
 func TestEdgeLab(t *testing.T) {
 	compose(t, "down", "-v", "--remove-orphans")
 	compose(t, "build")
@@ -141,6 +141,28 @@ func TestEdgeLab(t *testing.T) {
 		}
 	}
 
+	// strongSwan dies without a word: no Delete reaches the edge. The edge's
+	// liveness checks (dpd-delay 3 s, dpd-timeout 6 s in edge.sh) end the
+	// session as unreachable, timed no later than the client's death.
+	killed := time.Now()
+	compose(t, "kill", "-s", "KILL", "ikev2-client")
+	waitFor(t, "the vanished IKEv2 client's session to close", time.Minute, func() bool {
+		all, err := sessions()
+		if err != nil {
+			return false
+		}
+		for _, s := range all {
+			if s.Listener == "remote" && s.End != nil {
+				byListener["remote"] = s
+				return true
+			}
+		}
+		return false
+	})
+	if s := byListener["remote"]; s.Reason != "unreachable" || s.End.After(killed) {
+		t.Errorf("the vanished client's session closed as %q at %v, want unreachable by %v", s.Reason, s.End, killed)
+	}
+
 	compose(t, "stop", "-t", "20", "edge")
 	waitFor(t, "the sessions to close when the edge stops", 30*time.Second, func() bool {
 		all, err := sessions()
@@ -156,8 +178,8 @@ func TestEdgeLab(t *testing.T) {
 		return len(all) == len(want)
 	})
 	for name, s := range byListener {
-		if s.Reason != "shutdown" {
-			t.Errorf("%s closed with reason %q, want shutdown", name, s.Reason)
+		if want := "shutdown"; name != "remote" && s.Reason != want {
+			t.Errorf("%s closed with reason %q, want %s", name, s.Reason, want)
 		}
 	}
 }
