@@ -1,22 +1,17 @@
 #!/bin/sh
-# A real WireGuard client (wireguard-go via wg-quick) that reaches the inside
-# network through the edge and moves some TCP across it, then marks itself
-# done for the test.
+# A real WireGuard client (wireguard-go via wg-quick), with the profile the
+# server made for it: the test asks the server for a peer and leaves its
+# client config in /run/wg0.conf. Then it reaches the inside network through
+# the edge, moves some TCP across it, and marks itself done.
 set -eu
 export WG_QUICK_USERSPACE_IMPLEMENTATION=wireguard-go
+i=0
+until [ -s /run/wg0.conf ]; do
+  i=$((i + 1)); [ "$i" -gt 600 ] && { echo "no client config"; exit 1; }
+  sleep 0.2
+done
 mkdir -p /etc/wireguard
-cat > /etc/wireguard/wg0.conf <<CONF
-[Interface]
-PrivateKey = ${CLIENT_PRIVATE}
-Address = ${CLIENT_TUN_IP}/24
-
-[Peer]
-PublicKey = ${SERVER_PUBLIC}
-PresharedKey = ${PSK}
-Endpoint = 198.18.1.10:51820
-AllowedIPs = ${SERVER_TUN_IP}/32, 10.78.0.0/24
-PersistentKeepalive = 15
-CONF
+cp /run/wg0.conf /etc/wireguard/wg0.conf
 wg-quick up wg0
 for i in $(seq 1 30); do
   ping -c1 -W1 10.78.0.30 >/dev/null 2>&1 && break

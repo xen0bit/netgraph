@@ -46,6 +46,25 @@ func TestEdgesTab(t *testing.T) {
 		const f = document.querySelector('[data-edge-save="branch-1"]'); if (!f) return false;
 		f.listeners.value = "{not json"; f.requestSubmit();
 		return document.querySelector("#edge-said").textContent.includes("Not JSON"); })()`)
+	// A WireGuard peer: the listener first, then a profile shown once.
+	s.eval(`(() => {
+		const f = document.querySelector('[data-edge-save="branch-1"]') || (document.querySelector('[data-edge-listeners="branch-1"]').click(), null);
+		return true; })()`, nil)
+	s.waitFor("the editor again", `!!document.querySelector('[data-edge-save="branch-1"] textarea')`)
+	s.eval(`(() => {
+		const f = document.querySelector('[data-edge-save="branch-1"]');
+		f.listeners.value = JSON.stringify([{name: "office", protocol: "wireguard", options: {"private-key": "+IRmjL6NRpthikeXn+jGUJNLe1ZJKQaqeWubiG9+GHs=", "address": "10.10.10.1/24", "listen-port": "51820"}}]);
+		f.requestSubmit(); return true; })()`, nil)
+	s.waitFor("version 2 signed", `document.querySelector("#edge-said").textContent.includes("Signed version 2")`)
+	s.eval(`document.querySelector('[data-edge-peers="branch-1"]').click()`, nil)
+	s.waitFor("the peers panel", `!!document.querySelector('[data-peer-form="branch-1"]')`)
+	s.eval(`(() => {
+		const f = document.querySelector('[data-peer-form="branch-1"]');
+		f.listener.value = "office"; f.name.value = "carol-laptop"; f.endpoint.value = "vpn.example.com";
+		f.requestSubmit(); return true; })()`, nil)
+	s.waitFor("the profile, once", `(() => { const c = document.querySelector("[data-peer-config]"); return !!c && c.textContent.includes("[Interface]") && c.textContent.includes("Address = 10.10.10.2/32") && c.textContent.includes("Endpoint = vpn.example.com:51820"); })()`)
+	s.waitFor("the peer in the list", `[...document.querySelectorAll("table.peers tr")].some((r) => r.textContent.includes("carol-laptop") && r.textContent.includes("10.10.10.2/32"))`)
+
 	// A VPN user: saved with a password, in a group, then disabled.
 	s.eval(`(() => {
 		const f = document.querySelector("[data-vpnuser-form]");

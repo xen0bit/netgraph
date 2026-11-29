@@ -92,7 +92,7 @@ const (
 	MaxRuleItems   = 64
 	MaxListeners   = 64
 	MaxOptions     = 64
-	MaxValueBytes  = 4 << 10
+	MaxValueBytes  = 64 << 10 // a WireGuard listener's peers option holds hundreds
 	MaxFileBytes   = 256 << 10
 	MaxBundleBytes = 4 << 20
 )

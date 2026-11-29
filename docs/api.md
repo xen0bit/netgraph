@@ -112,6 +112,9 @@ are unix milliseconds.
 | `GET /api/v1/vpn/users` | `[{name, groups, disabled, created, updated}]`: people who may log in to listeners that take their users from the server. Never a verifier. Viewer |
 | `PUT /api/v1/vpn/users/{name}` | `{password?, groups, disabled}`: creates or changes a user; the server keeps a bcrypt verifier of `password` (8–72 bytes; omit it to keep the current one). Re-signs every edge whose configuration refers to users: `{resigned: [edge]}`. Admin |
 | `DELETE /api/v1/vpn/users/{name}` | deletes a user, and re-signs likewise. Admin |
+| `GET /api/v1/edges/{name}/peers` | `[{id, edge, listener, name, public_key, address, created}]`: the WireGuard peers the server made for an edge. Never a private or preshared key. Viewer |
+| `POST /api/v1/edges/{name}/peers` | `{listener, name, endpoint, routes?, dns?}`: makes a peer on a WireGuard listener (keys, the next free address in its `address` subnet), signs it in, and answers `{peer, version, config}` with the client config, once. Admin |
+| `DELETE /api/v1/edges/{name}/peers/{id}` | signs the peer out: `{version}`. Admin |
 | `POST /api/v1/edge/enroll` | the edge's: `{edge, token}` → `{credential}`, once per token |
 | `POST /api/v1/ingest` (from an edge) | a controlled edge's batches carry its credential instead of the ingest token, accepted only when `X-Netgraph-Sensor` is that edge's name |
 | `GET /api/v1/edge/config` | the edge's, with its credential as a bearer token and `X-Netgraph-Sensor`: the signed configuration `{bundle, sig}`, or `204` |

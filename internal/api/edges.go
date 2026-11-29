@@ -34,6 +34,7 @@ func (s *Server) registerEdgeRoutes() {
 	s.mux.Handle("DELETE /api/v1/edges/{id}", s.require(RoleAdmin, s.deleteEdge))
 
 	s.registerVPNUserRoutes()
+	s.registerWGPeerRoutes()
 
 	s.mux.HandleFunc("POST /api/v1/edge/enroll", s.edgeEnroll)
 	s.mux.HandleFunc("GET /api/v1/edge/config", s.edgeFetchConfig)

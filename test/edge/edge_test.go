@@ -21,10 +21,8 @@ import (
 )
 
 const (
-	api        = "http://127.0.0.1:18444"
-	readToken  = "edge-read-token"
-	clientKey  = "gjMMAROzi5lHFapIKeaAdJ2RhGe0lW24XysGzBd1OSM=" // compose.yml's CLIENT_PUBLIC
-	clientAddr = "10.10.10.2/32"
+	api       = "http://127.0.0.1:18444"
+	readToken = "edge-read-token"
 )
 
 func compose(t *testing.T, args ...string) string {
@@ -57,6 +55,7 @@ type session struct {
 	Listener string     `json:"listener"`
 	Protocol string     `json:"protocol"`
 	User     string     `json:"user"`
+	Name     string     `json:"name"`
 	Auth     string     `json:"auth"`
 	Prefixes []string   `json:"prefixes"`
 	Outer    string     `json:"outer"`
@@ -107,7 +106,7 @@ func TestEdgeLab(t *testing.T) {
 	want := []struct {
 		svc, listener, protocol, user, auth, pool, outer string
 	}{
-		{"wg-client", "office", "wireguard", clientKey, "public-key", "10.10.10.2/32", "198.18.1.50:"},
+		{"wg-client", "office", "wireguard", wgPeerKey, "public-key", "10.10.10.2/32", "198.18.1.50:"},
 		{"ikev2-client", "remote", "ikev2", "alice", "eap-mschapv2", "10.11.11.", "198.18.1.51:"},
 		{"anyconnect-client", "ssl", "anyconnect", "carol", "password", "10.12.12.", "198.18.1.52:"},
 		{"gp-client", "gp", "gp", "dave", "password", "10.13.13.", "198.18.1.53:"},
@@ -139,6 +138,9 @@ func TestEdgeLab(t *testing.T) {
 		return true
 	})
 	accessEnforced(t)
+	if s := byListener["office"]; s.Name != "wg-laptop" {
+		t.Errorf("the WireGuard session is named %q, want its peer's name, wg-laptop", s.Name)
+	}
 	for _, w := range want {
 		s := byListener[w.listener]
 		if s.Sensor != "edge-lab" || s.Protocol != w.protocol || s.User != w.user || s.Auth != w.auth {

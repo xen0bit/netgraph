@@ -17,7 +17,7 @@ import { typeBadge, typeWhy, profileForm, presenceHTML, linksHTML, qualityHTML }
 import { Pulse } from "./pulse.js";
 import { processesSpec, programDetail } from "./processes.js";
 import { sessionsSpec, sessionDetail } from "./vpn.js";
-import { edgesHTML, issuedHTML, editorHTML, listenersText, usersHTML } from "./edges.js";
+import { edgesHTML, issuedHTML, editorHTML, listenersText, usersHTML, peersHTML, madeHTML } from "./edges.js";
 import { blockedBy, settingsHTML as dnsSettingsHTML, homeCard as dnsHomeCard } from "./dns.js";
 
 const $ = (s) => document.querySelector(s);
@@ -821,6 +821,13 @@ async function renderEdges(seq) {
   const resigned = (r) => (r?.resigned?.length ? ` Re-signed for ${r.resigned.join(", ")}.` : "");
   const said = (msg, bad = false) => { const s = $("#edge-said"); s.textContent = msg; s.classList.toggle("inline-error", bad); };
   const showIssued = (r) => { const box = $("#edge-issued"); box.innerHTML = issuedHTML(r, location.origin); box.hidden = false; };
+  const openPeers = async (name) => {
+    const peers = await send("GET", `edges/${encodeURIComponent(name)}/peers`);
+    const box = $("#edge-editor");
+    box.innerHTML = peersHTML(name, peers || []);
+    box.dataset.edge = name;
+    box.hidden = false;
+  };
   const openEditor = async (name) => {
     const bundle = await send("GET", `edges/${encodeURIComponent(name)}/config`);
     const box = $("#edge-editor");
@@ -832,9 +839,33 @@ async function renderEdges(seq) {
     const enroll = e.target.closest("[data-edge-enroll-form]");
     const save = e.target.closest("[data-edge-save]");
     const user = e.target.closest("[data-vpnuser-form]");
-    if (!enroll && !save && !user) return;
+    const peer = e.target.closest("[data-peer-form]");
+    if (!enroll && !save && !user && !peer) return;
     e.preventDefault();
     try {
+      if (peer) {
+        const f = new FormData(peer);
+        const body = { listener: String(f.get("listener") || "").trim(), name: String(f.get("name") || "").trim(), endpoint: String(f.get("endpoint") || "").trim() };
+        const routes = String(f.get("routes") || "").split(",").map((x) => x.trim()).filter(Boolean);
+        if (routes.length) body.routes = routes;
+        const edge = peer.dataset.peerForm;
+        const r = await send("POST", `edges/${encodeURIComponent(edge)}/peers`, body);
+        await openPeers(edge);
+        const box = $("#edge-editor [data-peer-made]");
+        box.innerHTML = madeHTML(r);
+        box.querySelector("[data-peer-config]").textContent = r.config;
+        box.querySelector("[data-copy]").dataset.copy = r.config;
+        box.querySelector("[data-peer-download]").onclick = () => {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([r.config], { type: "text/plain" }));
+          a.download = `${r.peer.name}.conf`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        };
+        box.hidden = false;
+        said(`Made ${r.peer.name}; signed version ${r.version} for ${edge}.`);
+        return;
+      }
       if (user) {
         const f = new FormData(user);
         const name = String(f.get("name") || "").trim();
@@ -862,9 +893,18 @@ async function renderEdges(seq) {
     } catch (err) { said(err.message, true); }
   };
   el.onclick = async (e) => {
-    const b = e.target.closest("[data-edge-listeners], [data-edge-enroll], [data-edge-delete], [data-edge-close], [data-vpnuser-toggle], [data-vpnuser-delete]");
+    const b = e.target.closest("[data-edge-listeners], [data-edge-enroll], [data-edge-delete], [data-edge-close], [data-vpnuser-toggle], [data-vpnuser-delete], [data-edge-peers], [data-peer-delete]");
     if (!b) return;
     try {
+      if (b.dataset.edgePeers) { await openPeers(b.dataset.edgePeers); return; }
+      if (b.dataset.peerDelete) {
+        const edge = $("#edge-editor").dataset.edge;
+        if (!window.confirm(`Delete ${b.dataset.peerName}? Its profile stops working when ${edge} takes the new configuration.`)) return;
+        const r = await send("DELETE", `edges/${encodeURIComponent(edge)}/peers/${b.dataset.peerDelete}`);
+        await openPeers(edge);
+        said(`Deleted ${b.dataset.peerName}; signed version ${r.version} for ${edge}.`);
+        return;
+      }
       if (b.dataset.vpnuserToggle) {
         const name = b.dataset.vpnuserToggle;
         const r = await send("PUT", `vpn/users/${encodeURIComponent(name)}`, { groups: b.dataset.groups ? b.dataset.groups.split(",") : [], disabled: !b.dataset.disabled });
