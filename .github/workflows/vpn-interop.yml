@@ -43,8 +43,9 @@ on:
       - "vpn/scripts/ci/living-readme-commit.sh"
       - "vpn/scripts/ci/living-readme-preview.sh"
       - ".github/workflows/vpn-interop.yml"
+  # Every pull request, stacked ones included: the plan runs only the shards
+  # of the protocols a change reaches (internal/ci/affected).
   pull_request:
-    branches: [main]
     paths:
       - "vpn/internal/**"
       - "vpn/dataplane/**"
@@ -104,9 +105,12 @@ jobs:
     timeout-minutes: 10
     outputs:
       shards: ${{ steps.derive.outputs.shards }}
+      all: ${{ steps.affected.outputs.shards == '["*"]' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -114,9 +118,32 @@ jobs:
           go-version: "1.27"
           cache: true
 
+      # A pull request runs the shards of the protocols it touches; a change to
+      # shared code (the data plane, the client and server framework, shared
+      # crypto, this harness) runs them all, as do pushes to main.
+      - name: Which protocols the change reaches
+        id: affected
+        working-directory: .
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            go run ./internal/ci/affected -base "$BASE" -github-output "$GITHUB_OUTPUT"
+          else
+            go run ./internal/ci/affected -all -github-output "$GITHUB_OUTPUT"
+          fi
+
       - name: Derive the shard matrix from the interop manifest
         id: derive
-        run: echo "shards=$(go run ./cmd/livingreadme -shards)" >> "$GITHUB_OUTPUT"
+        env:
+          WANT: ${{ steps.affected.outputs.shards }}
+        run: |
+          all=$(go run ./cmd/livingreadme -shards)
+          shards=$(jq -c --argjson want "$WANT" \
+            'if $want == ["*"] then . else map(select(.name as $n | $want | index($n))) end' <<<"$all")
+          echo "running: $(jq -r 'map(.name) | join(" ")' <<<"$shards")"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
 
   # One job per protocol. The cells are serial within a shard -- they contend for
   # host ports and /dev/net/tun, so t.Parallel() inside one job is not an option
@@ -125,6 +152,7 @@ jobs:
   # budget and started failing with every cell passing.
   shard:
     needs: plan
+    if: needs.plan.outputs.shards != '[]'
     name: interop (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -263,8 +291,10 @@ jobs:
   # both regions are rendered from one merged stream, so they stay one commit.
   # It needs every shard, so a failing protocol leaves the tables untouched --
   # the same rule as before the split.
+  # Only when every shard ran: the README's matrix is rendered from all of them.
   interop:
-    needs: shard
+    needs: [plan, shard]
+    if: needs.plan.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

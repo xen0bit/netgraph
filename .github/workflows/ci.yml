@@ -18,15 +18,63 @@ permissions:
   contents: read
 
 jobs:
+  # What this change can affect (internal/ci/affected): the Go packages that
+  # import a changed one, directly, indirectly or from their tests, and which
+  # of the slower jobs below have an input it touched. A pull request runs
+  # only those. A push to main, a schedule or a manual run checks everything,
+  # as does a change to go.mod, go.sum, the Makefile or CI itself, so nothing
+  # this narrows can let main drift.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      all: ${{ steps.affected.outputs.all }}
+      go: ${{ steps.affected.outputs.go }}
+      packages: ${{ steps.affected.outputs.packages }}
+      vpn: ${{ steps.affected.outputs.vpn }}
+      sensor: ${{ steps.affected.outputs.sensor }}
+      server: ${{ steps.affected.outputs.server }}
+      edge: ${{ steps.affected.outputs.edge }}
+      agent: ${{ steps.affected.outputs.agent }}
+      web: ${{ steps.affected.outputs.web }}
+      lab: ${{ steps.affected.outputs.lab }}
+      edgelab: ${{ steps.affected.outputs.edgelab }}
+      bpf: ${{ steps.affected.outputs.bpf }}
+      docker: ${{ steps.affected.outputs.docker }}
+      release: ${{ steps.affected.outputs.release }}
+      vuln: ${{ steps.affected.outputs.vuln }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+          check-latest: true
+          cache: true
+      - id: affected
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            go run ./internal/ci/affected -base "$BASE" -github-output "$GITHUB_OUTPUT"
+          else
+            go run ./internal/ci/affected -all -github-output "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: test (go ${{ matrix.go }})
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
       matrix:
         # Pinned + latest; check-latest is what makes "1.x" resolve to a
         # toolchain at least as new as go.mod requires (see pwrq's ci.yml).
-        go: ["1.27", "1.x"]
+        # A pull request tests on the pinned toolchain only, unless it
+        # changes what every build depends on; main tests on both.
+        go: ${{ fromJSON(needs.changes.outputs.all == 'true' && '["1.27", "1.x"]' || '["1.27"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -38,15 +86,22 @@ jobs:
         run: |
           go mod tidy
           git diff --exit-code -- go.mod $(ls go.sum 2>/dev/null)
-      - name: Test
-        run: go test -race -timeout 20m ./...
+      - name: Test the affected packages
+        env:
+          PACKAGES: ${{ needs.changes.outputs.packages }}
+        run: go test -race -timeout 20m $PACKAGES
       # The AllocsPerRun guards on vpn/'s data paths skip under -race, which
       # perturbs allocation counts, so they only run in this second pass.
       - name: Test vpn/ without the race detector
-        run: go test -timeout 20m ./vpn/...
+        if: needs.changes.outputs.vpn != ''
+        env:
+          PACKAGES: ${{ needs.changes.outputs.vpn }}
+        run: go test -timeout 20m $PACKAGES
 
   lint:
     name: lint & vet
+    needs: changes
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.lab == 'true' || needs.changes.outputs.edgelab == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -80,6 +135,8 @@ jobs:
           version: v2.14.0
 
   govulncheck:
+    needs: changes
+    if: needs.changes.outputs.vuln == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -99,6 +156,8 @@ jobs:
   # header update would fail that for no reason.
   bpf:
     name: bpf objects
+    needs: changes
+    if: needs.changes.outputs.bpf == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -140,6 +199,8 @@ jobs:
   # own process, from the real lsof/ps (macOS) or TCP table (Windows).
   agent:
     name: agent (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -163,6 +224,8 @@ jobs:
   # Real journeys through the web UI, in the Chrome the runner ships with.
   browser:
     name: browser journeys
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -177,6 +240,8 @@ jobs:
   # before a tag does. Same target list as the Makefile and goreleaser.
   cross:
     name: cross-build (release architectures)
+    needs: changes
+    if: needs.changes.outputs.sensor == 'true' || needs.changes.outputs.server == 'true' || needs.changes.outputs.edge == 'true' || needs.changes.outputs.agent == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -184,14 +249,30 @@ jobs:
         with:
           go-version: "1.27"
           cache: true
-      - run: make cross
-      - run: make test32
+      # Only the binaries this change can affect, on every target each ships to.
+      - name: Cross-build the affected binaries
+        env:
+          SENSOR: ${{ needs.changes.outputs.sensor }}
+          SERVER: ${{ needs.changes.outputs.server }}
+          EDGE: ${{ needs.changes.outputs.edge }}
+          AGENT: ${{ needs.changes.outputs.agent }}
+        run: |
+          skip=""
+          [ "$SENSOR" = true ] || skip="$skip SENSOR_TARGETS="
+          [ "$SERVER" = true ] || skip="$skip SERVER_TARGETS="
+          [ "$EDGE" = true ] || skip="$skip EDGE_TARGETS="
+          [ "$AGENT" = true ] || skip="$skip AGENT_TARGETS="
+          make cross $skip
+      - if: needs.changes.outputs.sensor == 'true'
+        run: make test32
       - name: Build the web UI and ASN table, and the server that embeds them
+        if: needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true'
         run: |
           make web.build asn.fetch
           CGO_ENABLED=0 go build -tags embed_web,embed_asn -o /dev/null ./cmd/netgraph
           go test -tags embed_asn -run TestEmbedded -v ./internal/asn
       - name: Sensor size budget
+        if: needs.changes.outputs.sensor == 'true'
         run: |
           # A router has a few MB of flash to spare. Fail before that stops
           # being true rather than after.
@@ -203,6 +284,8 @@ jobs:
 
   docker:
     name: docker images
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -210,6 +293,8 @@ jobs:
 
   release-dry-run:
     name: release dry run
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -235,6 +320,8 @@ jobs:
   # packets, a sensor sidecar and the server, asserted through the API.
   lab:
     name: lab (docker compose e2e)
+    needs: changes
+    if: needs.changes.outputs.lab == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -109,6 +109,33 @@ the script, and then:
 `127.0.0.1:18443`, read token `lab-read-token`). `NETGRAPH_SHOTS=dir`
 keeps the browser screenshots.
 
+### What CI runs
+
+A pull request runs only what its change can affect. `internal/ci/affected`
+reads the diff against the PR's base and the package graph. A package is
+affected if a file in it changed, or if it or its tests import one that did.
+From that it decides which binaries are affected, and which slow jobs have an
+input the change touched:
+
+- **Tests:** only the affected packages, on the pinned Go only.
+- **Cross-builds:** only the affected binaries, on every target each ships to.
+- **Labs:** `test/lab` for sensor, store, API and web changes; `test/edge` for
+  the edge, the server side of it, and the interop images its clients come from.
+- **Browser, agent, BPF, Docker images and the release dry run:** only when
+  their own inputs changed.
+- **vpn/ interop:** only the shards of the protocols a change reaches. Shared
+  vpn/ code (the data plane, the client and server framework, shared crypto,
+  the harness) runs every shard.
+
+A change to `go.mod`, `go.sum`, the Makefile, `.golangci.yml`, `ci.yml` or the
+tool itself runs everything, as do pushes to main, the weekly schedule and
+manual runs. So a mistake in the mapping can quiet a pull request, but never
+main. To see what a change would run:
+
+```sh
+go run ./internal/ci/affected -base main
+```
+
 ## Releasing
 
 Tag `vX.Y.Z` and push. The release workflow runs the tests, builds every
