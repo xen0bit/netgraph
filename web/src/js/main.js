@@ -17,6 +17,7 @@ import { typeBadge, typeWhy, profileForm, presenceHTML, linksHTML, qualityHTML }
 import { Pulse } from "./pulse.js";
 import { processesSpec, programDetail } from "./processes.js";
 import { sessionsSpec, sessionDetail } from "./vpn.js";
+import { edgesHTML, issuedHTML, editorHTML, listenersText } from "./edges.js";
 import { blockedBy, settingsHTML as dnsSettingsHTML, homeCard as dnsHomeCard } from "./dns.js";
 
 const $ = (s) => document.querySelector(s);
@@ -75,7 +76,7 @@ const areas = {
   activity: { tabs: [["flows", "Connections"], ["destinations", "Destinations"], ["dns", "DNS"], ["facts", "Facts"], ["pulse", "Pulse"], ["quality", "Internet"]] },
   findings: { tabs: [["findings", "Inbox"], ["anomalies", "This window"], ["incidents", "Incidents"], ["insights", "Insights"], ["policy", "Policy"], ["manage", "Manage"]], tools: `<button id="whatif-open" type="button" title="Test a proposed policy against observed traffic">What-if</button>` },
   wifi: { tabs: [["wifi", "Networks"], ["airspace", "Airspace"]] },
-  settings: { tabs: [["settings", "General"], ["sensors", "Sensors"]] },
+  settings: { tabs: [["settings", "General"], ["sensors", "Sensors"], ["edges", "Edges"]] },
 };
 const areaOf = (t) => Object.keys(areas).find((a) => areas[a].tabs.some(([id]) => id === t));
 const tabLabel = (t) => areas[areaOf(t)]?.tabs.find(([id]) => id === t)?.[1] || t;
@@ -805,6 +806,67 @@ function renderSettings() {
   }).catch(() => { const el = $("#settings-notify"); if (el) el.textContent = "Can't read them."; });
 }
 
+// --- edges ---------------------------------------------------------------------
+
+// renderEdges is Settings → Edges (edges.js): the list for anyone, and for an
+// admin, enrolling and each edge's listeners. The server refuses those to
+// anyone else whatever the page shows.
+async function renderEdges(seq) {
+  const edges = await track(api("edges"));
+  if (seq !== refreshSeq) return;
+  const el = $("#edges-body");
+  const keepEditor = $("#edge-editor") && !$("#edge-editor").hidden ? $("#edge-editor") : null;
+  el.innerHTML = edgesHTML(edges || [], can("admin"));
+  if (keepEditor) $("#edge-editor").replaceWith(keepEditor);
+  const said = (msg, bad = false) => { const s = $("#edge-said"); s.textContent = msg; s.classList.toggle("inline-error", bad); };
+  const showIssued = (r) => { const box = $("#edge-issued"); box.innerHTML = issuedHTML(r, location.origin); box.hidden = false; };
+  const openEditor = async (name) => {
+    const bundle = await send("GET", `edges/${encodeURIComponent(name)}/config`);
+    const box = $("#edge-editor");
+    box.innerHTML = editorHTML(name, bundle);
+    box.querySelector("textarea").value = listenersText(bundle);
+    box.hidden = false;
+  };
+  el.onsubmit = async (e) => {
+    const enroll = e.target.closest("[data-edge-enroll-form]");
+    const save = e.target.closest("[data-edge-save]");
+    if (!enroll && !save) return;
+    e.preventDefault();
+    try {
+      if (enroll) {
+        const name = String(new FormData(enroll).get("name") || "").trim();
+        const r = await send("POST", `edges/${encodeURIComponent(name)}/enrollment`, {});
+        await renderEdges(refreshSeq);
+        showIssued(r);
+        said(`Enrolled ${name}. Copy its token now: it isn't shown again.`);
+        return;
+      }
+      let listeners;
+      try { listeners = JSON.parse(save.listeners.value); } catch (err) { said(`Not JSON: ${err.message}`, true); return; }
+      const name = save.dataset.edgeSave;
+      const r = await send("PUT", `edges/${encodeURIComponent(name)}/config`, { listeners });
+      await renderEdges(refreshSeq);
+      said(`Signed version ${r.version} for ${name}. The edge picks it up within half a minute.`);
+    } catch (err) { said(err.message, true); }
+  };
+  el.onclick = async (e) => {
+    const b = e.target.closest("[data-edge-listeners], [data-edge-enroll], [data-edge-delete], [data-edge-close]");
+    if (!b) return;
+    try {
+      if (b.dataset.edgeListeners) await openEditor(b.dataset.edgeListeners);
+      else if (b.dataset.edgeEnroll) {
+        if (!window.confirm(`Re-enroll ${b.dataset.edgeEnroll}? Its current credential stops working until it enrolls with the new token.`)) return;
+        showIssued(await send("POST", `edges/${encodeURIComponent(b.dataset.edgeEnroll)}/enrollment`, {}));
+      } else if (b.dataset.edgeDelete) {
+        if (!window.confirm(`Forget ${b.dataset.edgeDelete}? Its credential and configuration are deleted; the edge keeps running what it has until it restarts.`)) return;
+        await send("DELETE", `edges/${encodeURIComponent(b.dataset.edgeDelete)}`);
+        await renderEdges(refreshSeq);
+        said(`Forgot ${b.dataset.edgeDelete}.`);
+      } else if (b.hasAttribute("data-edge-close")) $("#edge-editor").hidden = true;
+    } catch (err) { said(err.message, true); }
+  };
+}
+
 // Turning it on or off reloads, from a clean address: what's on screen came through
 // the old setting, and the address bar can hold real names.
 function setPrivacy(on) {
@@ -965,6 +1027,7 @@ async function renderTab(seq) {
       return;
     }
     if (t === "insights") return await renderInsights(seq);
+    if (t === "edges") return await renderEdges(seq);
     if (t === "dns") await loadDNSStatus();
     const path = tablePath[t];
     const extra = state.limits[t] ? { limit: state.limits[t] } : {};
@@ -987,7 +1050,7 @@ async function renderTab(seq) {
     renderTable(t);
   } catch (e) {
     if (seq !== refreshSeq) return;
-    const bodies = { insights: "#insights-body", quality: "#quality-body", presence: "#presence-body", airspace: "#airspace-body", links: "#links-body", findings: "#findings-body", passport: "#passport-body", home: "#home-body", policy: "#policy-body", manage: "#manage-body" };
+    const bodies = { edges: "#edges-body", insights: "#insights-body", quality: "#quality-body", presence: "#presence-body", airspace: "#airspace-body", links: "#links-body", findings: "#findings-body", passport: "#passport-body", home: "#home-body", policy: "#policy-body", manage: "#manage-body" };
     showRefreshError(bodies[t] ? $(bodies[t]) : tableErrorBox(t), e);
   }
 }

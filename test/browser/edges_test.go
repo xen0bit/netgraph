@@ -1,0 +1,54 @@
+//go:build browser
+
+package browser
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// Settings → Edges: an admin enrolls an edge and sees its token once, then
+// writes its listeners, which the server signs; the list shows what each edge
+// was given. A listener is whatever a person typed, so it's only ever a
+// textarea's value: the test saves one holding markup. Invalid JSON is
+// refused in the page, before anything is signed.
+func TestEdgesTab(t *testing.T) {
+	dir := t.TempDir()
+	key, tok := filepath.Join(dir, "edge.key"), filepath.Join(dir, "ingest.token")
+	if out, err := exec.Command(server, "edge", "keygen", "-out", key).CombinedOutput(); err != nil {
+		t.Fatalf("keygen: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(tok, []byte("edges-ingest-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Edges need an ingest token and a signing key: never managed under a
+	// server that authenticates nothing.
+	url := startServer(t, "-token-file", tok, "-edge-key-file", key)
+	s := openAt(t, url, "tab=edges", "")
+	s.waitFor("the enroll form", `!!document.querySelector("[data-edge-enroll-form] input[name=name]")`)
+	s.eval(`(() => { const i = document.querySelector("[data-edge-enroll-form] input[name=name]"); i.value = "branch-1"; i.form.requestSubmit(); return true; })()`, nil)
+	s.waitFor("the token, once", `(() => { const b = document.querySelector("#edge-issued"); return !!b && !b.hidden && b.textContent.includes("enroll.token") && b.textContent.includes("netgraph-edge-controller-key:"); })()`)
+	s.waitFor("the edge in the list", `[...document.querySelectorAll("table.edges tr")].some((r) => r.textContent.includes("branch-1") && r.textContent.includes("Awaiting enrollment"))`)
+
+	s.eval(`document.querySelector('[data-edge-listeners="branch-1"]').click()`, nil)
+	s.waitFor("the listener editor", `!!document.querySelector('[data-edge-save="branch-1"] textarea')`)
+	s.eval(`(() => {
+		const f = document.querySelector('[data-edge-save="branch-1"]');
+		f.listeners.value = JSON.stringify([{name: "office", protocol: "wireguard", options: {"listen-port": "51820", "private-key": "k<img src=x onerror=window.pwned=1>"}}]);
+		f.requestSubmit(); return true; })()`, nil)
+	s.waitFor("the signed version", `document.querySelector("#edge-said").textContent.includes("Signed version 1")`)
+	s.waitFor("the list updated", `[...document.querySelectorAll("table.edges tr")].some((r) => r.textContent.includes("branch-1") && r.querySelector("td.num")?.textContent.trim() === "1")`)
+
+	s.eval(`(() => { const f = document.querySelector('[data-edge-save="branch-1"]') || (document.querySelector('[data-edge-listeners="branch-1"]').click(), null); return true; })()`, nil)
+	s.waitFor("invalid JSON refused in the page", `(() => {
+		const f = document.querySelector('[data-edge-save="branch-1"]'); if (!f) return false;
+		f.listeners.value = "{not json"; f.requestSubmit();
+		return document.querySelector("#edge-said").textContent.includes("Not JSON"); })()`)
+	var bad bool
+	s.eval(`!!document.querySelector("#edges-body img") || !!window.pwned`, &bad)
+	if bad {
+		t.Fatal("a listener value was rendered as HTML")
+	}
+}
