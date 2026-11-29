@@ -299,7 +299,6 @@ var protocolShards = map[string][]string{
 // runs everything.
 var fixtureShards = map[string][]string{
 	"amneziawg":     {"amneziawg"},
-	"anyconnect":    {"anyconnect", "pq-anyconnect"},
 	"ocserv":        {"anyconnect"},
 	"openconnect":   {"anyconnect"},
 	"fortinet":      {"fortinet", "pq-fortinet"},
