@@ -51,6 +51,7 @@ var tableErasure = map[string]string{
 	"agent_connections": "retention (raw), purge; a host's sockets, which no MAC names, so forget can't find them",
 	"dns_rules":         "configuration a person wrote: purge leaves it; forget deletes the rules for that device's MAC",
 	"vpn_sessions":      "retention (raw), purge; a VPN user's sessions, which no MAC names, so forget can't find them",
+	"edges":             "configuration: forget and purge leave it. Holds listener secrets, so it is never archived; credentials only as hashes",
 }
 
 func TestEveryTableHasAnErasureDecision(t *testing.T) {

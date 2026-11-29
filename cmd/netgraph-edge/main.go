@@ -18,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/xen0bit/netgraph/internal/buildinfo"
 	"github.com/xen0bit/netgraph/internal/edge"
+	"github.com/xen0bit/netgraph/internal/edgeconf"
 	"github.com/xen0bit/netgraph/internal/flow"
 	"github.com/xen0bit/netgraph/internal/wire"
 
@@ -99,6 +101,9 @@ func run(args []string) error {
 	tokenFile := fs.String("token-file", "", "file holding the ingest token (default $NETGRAPH_TOKEN)")
 	name := fs.String("name", envOr("NETGRAPH_EDGE_NAME", hostname()), "edge name reported to the server")
 	listeners := fs.String("listeners", envOr("NETGRAPH_EDGE_LISTENERS", "/etc/netgraph-edge/listeners"), "directory of listener JSON files; $NETGRAPH_EDGE_LISTENERS")
+	controllerKey := fs.String("controller-key", envOr("NETGRAPH_EDGE_CONTROLLER_KEY", ""), "the controller's public key file (netgraph edge keygen). With it, the edge runs only the listeners the server signs for it, and -listeners is not read; $NETGRAPH_EDGE_CONTROLLER_KEY")
+	stateDir := fs.String("state-dir", envOr("NETGRAPH_EDGE_STATE_DIR", "/var/lib/netgraph-edge"), "with -controller-key: where the edge keeps its credential and the configuration it runs; $NETGRAPH_EDGE_STATE_DIR")
+	enrollFile := fs.String("enroll-token-file", "", "with -controller-key: the one-time enrollment token the server issued for this edge, spent on first start")
 	caFile := fs.String("ca-file", "", "PEM CA bundle to verify the server's certificate")
 	insecure := fs.Bool("insecure-skip-verify", false, "do not verify the server's TLS certificate")
 	ringMB := fs.Int("ring-mb", 8, "AF_PACKET ring size per listener's TUN, MiB")
@@ -142,7 +147,37 @@ func run(args []string) error {
 			return fmt.Errorf("%s must be positive", n.name)
 		}
 	}
-	if st, err := os.Stat(*listeners); err != nil || !st.IsDir() {
+	var ctl *edge.Controller
+	if *controllerKey != "" {
+		if *server == "-" {
+			return errors.New("-controller-key needs -server: the configuration comes from it")
+		}
+		kb, err := os.ReadFile(*controllerKey)
+		if err != nil {
+			return err
+		}
+		key, err := edgeconf.ParsePublicKey(string(kb))
+		if err != nil {
+			return fmt.Errorf("-controller-key: %w", err)
+		}
+		ctl = &edge.Controller{URL: strings.TrimRight(*server, "/"), Name: *name, Key: key, StateDir: *stateDir, Logger: log}
+		if *enrollFile != "" {
+			b, err := os.ReadFile(*enrollFile)
+			if err != nil {
+				return err
+			}
+			ctl.EnrollTok = strings.TrimSpace(string(b))
+		}
+		tlsCfg, err := tlsConfig(*caFile, *insecure)
+		if err != nil {
+			return err
+		}
+		ctl.HTTP = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsCfg}}
+		if err := ctl.Prepare(); err != nil {
+			return err
+		}
+		*listeners = ctl.ListenerDir()
+	} else if st, err := os.Stat(*listeners); err != nil || !st.IsDir() {
 		return fmt.Errorf("-listeners %s: not a directory", *listeners)
 	}
 
@@ -183,6 +218,10 @@ func run(args []string) error {
 		Name: *name, ListenerDir: *listeners, Out: out, Logger: log, RingBytes: *ringMB << 20,
 		Flow: flow.Config{ActiveTimeout: *active, TCPIdle: *tcpIdle, UDPIdle: *udpIdle, MaxFlows: *maxFlows},
 	})
+	if ctl != nil {
+		ctl.Apply = e.ApplyListeners
+		go ctl.Run(ctx)
+	}
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	go func() {

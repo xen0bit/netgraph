@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"github.com/xen0bit/netgraph/internal/api"
 	"github.com/xen0bit/netgraph/internal/asn"
 	"github.com/xen0bit/netgraph/internal/buildinfo"
+	"github.com/xen0bit/netgraph/internal/edgeconf"
 	"github.com/xen0bit/netgraph/internal/geo"
 	"github.com/xen0bit/netgraph/internal/hass"
 	"github.com/xen0bit/netgraph/internal/llm"
@@ -49,6 +51,7 @@ func runServe(args []string) error {
 	cert := fs.String("tls-cert", etcCredential("tls.crt"), "TLS certificate (PEM); under the systemd unit, /etc/netgraph/tls.crt")
 	key := fs.String("tls-key", etcCredential("tls.key"), "TLS key (PEM); under the systemd unit, /etc/netgraph/tls.key")
 	wifiKeyFile := fs.String("wifi-key-file", envOr("NETGRAPH_WIFI_KEY_FILE", etcCredential("wifi.keys")), "WPA/WPA2 passphrases, PMKs and WEP keys served to sensors for Wi-Fi decryption; $NETGRAPH_WIFI_KEY_FILE; under the systemd unit, /etc/netgraph/wifi.keys")
+	edgeKeyFile := fs.String("edge-key-file", envOr("NETGRAPH_EDGE_KEY_FILE", etcCredential("edge.key")), "the controller's key for signing edge configuration (netgraph edge keygen); $NETGRAPH_EDGE_KEY_FILE; without it, edges can't be enrolled or configured")
 	alertURL := fs.String("alert-webhook", envOr("NETGRAPH_ALERT_WEBHOOK", ""), "POST a JSON alert here when a new device joins the network; $NETGRAPH_ALERT_WEBHOOK")
 	alertLearn := fs.String("alert-learn", "24h", "after the first sensor connects, learn the network this long before alerting on new devices")
 	notifyFile := fs.String("notify-file", "", "file of notification channels, one URL a line: ntfy://, gotify://, telegram://, smtp://, https://; or $NETGRAPH_NOTIFY")
@@ -133,6 +136,19 @@ func runServe(args []string) error {
 		}
 		if wifiKeys, err = wifi.LoadKeyFile(*wifiKeyFile); err != nil {
 			return fmt.Errorf("wifi keys: %w", err)
+		}
+	}
+	var edgeKey ed25519.PrivateKey
+	if *edgeKeyFile != "" {
+		if ingestTok == "" {
+			return errors.New("-edge-key-file needs an ingest token: edge configuration holds secrets, and -no-auth would serve them to anyone")
+		}
+		b, err := os.ReadFile(*edgeKeyFile)
+		if err != nil {
+			return fmt.Errorf("edge key: %w", err)
+		}
+		if edgeKey, err = edgeconf.ParsePrivateKey(string(b)); err != nil {
+			return fmt.Errorf("edge key %s: %w", *edgeKeyFile, err)
 		}
 	}
 	rawD, err := model.ParseDuration(*raw)
@@ -302,7 +318,7 @@ func runServe(args []string) error {
 	}
 	defer st.Close()
 
-	cfg := api.Config{Store: st, IngestToken: ingestTok, ReadToken: readTok, OperatorToken: operatorTok, AdminToken: adminTok, AgentToken: agentTok, Proxy: proxy, WiFi: wifiKeys, Web: web.FS, Logger: log}
+	cfg := api.Config{Store: st, IngestToken: ingestTok, ReadToken: readTok, OperatorToken: operatorTok, AdminToken: adminTok, AgentToken: agentTok, EdgeKey: edgeKey, Proxy: proxy, WiFi: wifiKeys, Web: web.FS, Logger: log}
 	if notifier != nil { // not a nil pointer in an interface
 		cfg.Notify = notifier
 	}

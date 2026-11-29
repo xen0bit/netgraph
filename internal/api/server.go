@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -54,6 +55,9 @@ type Config struct {
 	// the sensor ingest token: the agent reports process identity and may
 	// receive enforcement decisions.
 	AgentToken string
+	// EdgeKey signs the configuration served to edges (internal/edgeconf); nil
+	// turns enrollment and configuration off.
+	EdgeKey ed25519.PrivateKey
 	// Proxy trusts a reverse proxy to say who someone is. Nil trusts none.
 	Proxy *ProxyAuth
 	// Notify is where alerts go, for Settings. Nil when there are none.
@@ -229,6 +233,7 @@ func New(cfg Config) *Server {
 	s.registerBundleRoutes()
 	s.registerAgentRoutes()
 	s.registerVPNRoutes()
+	s.registerEdgeRoutes()
 	s.mux.Handle("POST /api/v1/ask", s.require(RoleViewer, s.ask))
 	s.mux.Handle("POST /api/v1/annotations", s.require(RoleOperator, s.createAnnotation))
 	s.mux.Handle("DELETE /api/v1/annotations/{id}", s.require(RoleOperator, s.deleteAnnotation))

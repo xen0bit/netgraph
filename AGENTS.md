@@ -102,8 +102,9 @@ that are easy to break.
   neither MCP nor the LLM mode can change anything; keep it that way. A model's
   statement with no real tool call behind it is dropped (`llm.finish`). LLM use is off
   unless configured, and asked for per question, and a model off the network warns first.
-- **Every route but ingest and the host agent's goes through `Server.require`** (the agent's use
-  `requireAgent` and their own token, off when it's unset) with the least role it
+- **Every route but ingest, the host agent's and an edge's own goes through `Server.require`** (the
+  agent's use `requireAgent` and their own token, off when it's unset; an edge's check its own
+  credential, `edgeAuth`, and never run under `-no-auth`) with the least role it
   needs: reads are `RoleViewer`, changes `RoleOperator`. Until an operator or admin token
   exists, the read token does everything, so upgrading never changes who can do what. A
   proxy's user header counts only from `-trusted-proxy` addresses, and cookie-borne
@@ -137,14 +138,25 @@ time (`[start, end)`, at the flow interval's start). It never guesses from a
 name, and never attributes across sensors. A protocol that doesn't report sessions is
 captured but not attributed, and the edge says so once.
 
-Planned, not yet in force: an edge is a separate binary from the sensor. Only
-the edge and the opt-in host agent may touch a firewall, each in tables it
-owns. An edge applies only config signed by its enrolled controller,
-commit-confirmed so a bad push rolls itself back. Nothing past TLS and a
-protocol's own handshake is reachable before authentication. AI stays read-only
-over all of it. These rules replace the matching invariants above when that
-config arrives, and not before; today an edge's listeners are files on its own
-disk.
+**An edge with a controller runs only what its controller signed for it**
+(`internal/edgeconf`, `internal/edge/controller.go`). The server signs each
+version with its Ed25519 key (`serve -edge-key-file`); the edge verifies it
+against the controller key it was given (`-controller-key`), for its own name,
+newer than what it runs, before it parses or writes anything. A bundle names
+listeners and nothing else: no commands, and no paths. A protocol option that
+takes a file arrives as the file's content, and the edge refuses one sent as a
+path (`CheckOptions`, against each protocol's declared options). Each version is
+commit-confirmed: an edge that can't confirm it with the controller within a
+minute puts the previous one back by itself, and doesn't try that version
+again. An edge proves itself with its own credential, got once for a one-time
+enrollment token; re-enrolling revokes it. Configurations hold listener secrets:
+only an admin reads or writes them, the store keeps credentials as hashes, and
+none of it is archived or logged. An edge without `-controller-key` still reads
+listener files from its own disk.
+
+Planned, not yet in force: nothing past TLS and a protocol's own handshake is
+reachable before authentication; users and groups at the server, with policy
+compiled to the edge's own firewall table. AI stays read-only over all of it.
 
 ## Checks before a commit
 

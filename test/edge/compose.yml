@@ -39,6 +39,7 @@ networks:
   mgmt: {}
 
 volumes:
+  keys:
   pki:
 
 services:
@@ -52,12 +53,25 @@ services:
       - ./scripts/pki.sh:/pki.sh:ro
     network_mode: none
 
-  server:
+  # The controller's signing key, made once; edges get the public half.
+  keys:
     build: { context: ../.., dockerfile: deploy/Dockerfile, target: server }
     image: netgraph:edgelab
+    command: ["edge", "keygen", "-out", "/data/edge.key", "-pub", "/data/controller.pub"]
+    volumes:
+      - keys:/data
+    network_mode: none
+
+  server:
+    image: netgraph:edgelab
+    command: ["serve", "-db", "/data/netgraph.db", "-listen", ":8443", "-edge-key-file", "/keys/edge.key"]
     environment:
       NETGRAPH_TOKEN: edge-ingest-token
       NETGRAPH_READ_TOKEN: edge-read-token
+    volumes:
+      - keys:/keys:ro
+    depends_on:
+      keys: { condition: service_completed_successfully }
     networks:
       inside: { ipv4_address: 10.78.0.20 }
       mgmt: {}
@@ -75,7 +89,7 @@ services:
       NETGRAPH_TOKEN: edge-ingest-token
     volumes:
       - ./scripts/edge.sh:/edge.sh:ro
-      - pki:/pki:ro
+      - keys:/keys:ro
     entrypoint: ["/bin/sh", "/edge.sh"]
     networks:
       public: { ipv4_address: 198.18.1.10 }
