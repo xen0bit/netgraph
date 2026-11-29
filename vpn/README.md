@@ -730,7 +730,7 @@ as it was on the capture date and is never allowed to stand in for the cell. See
 | AmneziaWG | ✓ amneziawg-go | ✓ amneziawg-go | ✓ (H1-H4, S1-S4, junk) |
 | L2TPv3 | ✓ Linux kernel (`ip l2tp`, 8-octet asymmetric cookies) | ✓ Linux kernel (`ip l2tp`) | ✓ (shaped) |
 | pq-ikev2 | —† | ✓ strongSwan (ML-KEM-768 required, **and a classical initiator refused**) | ✓ |
-| pq-openvpn | ✓ `openvpn` 2.6.14 (ML-DSA-65 mutual, ML-KEM-only groups) | ✓ `openvpn` 2.6.14 (ML-DSA-65 mutual, ML-KEM-only groups) | ✓ |
+| pq-openvpn | — (Debian's `openvpn` 2.6.14-1+deb13u3 can't sign ML-DSA) | — (Debian's `openvpn` 2.6.14-1+deb13u3 can't sign ML-DSA) | ✓ |
 | pq-ssh | ✓ OpenSSH 10.0 requiring `mlkem768x25519-sha256` (kex only) | ✓ OpenSSH 10.0 requiring `mlkem768x25519-sha256` (kex only) | ✓ |
 | pq-anyconnect | —† | —† | ✓ (over TLS: `-no-dtls` is forced) |
 | pq-fortinet | —† | —† | ✓ (over TLS: `-no-dtls` is forced) |
