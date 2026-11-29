@@ -35,7 +35,9 @@ cat > /etc/netgraph-edge/listeners/remote.json <<JSON
     "public": "198.18.1.10",
     "pool": "10.11.11.0/24",
     "tun": "ike-remote",
-    "eap-users": "/etc/netgraph-edge/eap-users"
+    "eap-users": "/etc/netgraph-edge/eap-users",
+    "dpd-delay": "3",
+    "dpd-timeout": "6"
   }
 }
 JSON
