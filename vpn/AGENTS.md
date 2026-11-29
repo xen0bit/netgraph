@@ -315,7 +315,6 @@ Re-run these; don't "fix" them.
 - `AllocsPerRun` assertions in the "Test (no race, for allocation assertions)" step.
 - A fuzz run reporting "context deadline exceeded": that's a timeout, not
   a crash.
-- `internal/ikev2/ike` — "ESP packet never reached the server TUN".
 - `compose up: signal: killed` in an interop shard, with the last line of output
   a container *Starting* and never *Started*. That is the Docker daemon taking
   minutes over a start that normally takes milliseconds — seen on the
