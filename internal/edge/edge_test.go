@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -200,7 +201,7 @@ func listenerCfg(name string) supervisor.ListenerConfig {
 // ID), so reusing an ID would merge two people's sessions into one.
 func TestSessionIDsAreUniqueAcrossRebuilds(t *testing.T) {
 	var out recorder
-	e := &Edge{cfg: Config{Out: &out}}
+	e := &Edge{cfg: Config{Out: &out}, acc: newAccess(nil, slog.Default())}
 	first := e.sessionHook(listenerCfg("office"))
 	second := e.sessionHook(listenerCfg("office")) // the same listener, rebuilt
 	first(client.SessionEvent{ID: 1, Open: true, User: "alice"})

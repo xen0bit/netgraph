@@ -215,11 +215,15 @@ func run(args []string) error {
 	}
 
 	e := edge.New(edge.Config{
-		Name: *name, ListenerDir: *listeners, Out: out, Logger: log, RingBytes: *ringMB << 20,
+		Name: *name, ListenerDir: *listeners, Out: out, Logger: log, RingBytes: *ringMB << 20, Firewall: edge.NFT{},
 		Flow: flow.Config{ActiveTimeout: *active, TCPIdle: *tcpIdle, UDPIdle: *udpIdle, MaxFlows: *maxFlows},
 	})
 	if ctl != nil {
 		ctl.Apply = e.ApplyListeners
+		ctl.SetAccess = e.SetAccess
+		if err := e.SetAccess(ctl.AppliedAccess()); err != nil {
+			log.Error("edge: access policy", "err", err)
+		}
 		go ctl.Run(ctx)
 	}
 	hup := make(chan os.Signal, 1)

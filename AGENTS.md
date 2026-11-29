@@ -86,8 +86,13 @@ that are easy to break.
   anything it can't express is commented out and warned about: a dropped deny is a hole.
   The second is `netgraph-edge`, whose listeners with `"setup_nat"` address their TUN, enable
   forwarding and NAT the tunnel subnet out of the named WAN, with iptables rules tagged with the
-  listener's name and removed when it stops (`vpn/internal/hostnet`, through the supervisor). It
-  installs nothing else, and nothing the server sends can change that.
+  listener's name and removed when it stops (`vpn/internal/hostnet`, through the supervisor); and
+  whose listeners with an `access` policy are enforced in one nftables table it owns, `inet
+  netgraph_edge`, replaced whole (`internal/edge/access.go`). That table filters only what a
+  listener's TUN forwards, from rule sets holding the addresses of open sessions whose proved user a
+  rule names; it is built only from parsed prefixes, port numbers and interface names, and removed
+  when no listener has a policy and when the edge stops. The edge installs nothing else: a policy
+  can't name a chain, a table or a command.
 - **The archive follows erasure.** `internal/archive` holds what retention would delete, and
   `db forget` and `db purge` rewrite it, finding it from the database (`archive_location`). Retention
   only deletes what's safely in a file. Its rows carry no database ids, as those rows will be gone.
@@ -155,8 +160,8 @@ none of it is archived or logged. An edge without `-controller-key` still reads
 listener files from its own disk.
 
 Planned, not yet in force: nothing past TLS and a protocol's own handshake is
-reachable before authentication; users and groups at the server, with policy
-compiled to the edge's own firewall table. AI stays read-only over all of it.
+reachable before authentication; users and groups at the server, so a policy can
+name a group. AI stays read-only over all of it.
 
 ## Checks before a commit
 

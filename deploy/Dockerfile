@@ -57,12 +57,13 @@ COPY --from=build /out/netgraph-agent /usr/bin/netgraph-agent
 ENTRYPOINT ["/usr/bin/netgraph-agent"]
 
 # The edge runs VPN listeners: it opens TUNs and, for a listener with
-# "setup_nat", addresses them and installs tagged iptables rules, so it needs
-# CAP_NET_ADMIN, CAP_NET_RAW (its own capture of each TUN) and /dev/net/tun.
-# Debian, not distroless, for the ip, iptables and sysctl it runs.
+# "setup_nat", addresses them and installs tagged iptables rules; a listener's
+# access policy is its own nftables table. So it needs CAP_NET_ADMIN,
+# CAP_NET_RAW (its own capture of each TUN) and /dev/net/tun. Debian, not
+# distroless, for the ip, iptables, nft and sysctl it runs.
 FROM debian:bookworm-slim AS edge
 RUN apt-get update \
- && apt-get install -y --no-install-recommends iproute2 iptables procps ca-certificates \
+ && apt-get install -y --no-install-recommends iproute2 iptables nftables procps ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/netgraph-edge /usr/bin/netgraph-edge
 ENTRYPOINT ["/usr/bin/netgraph-edge"]

@@ -26,7 +26,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -52,6 +54,28 @@ type Listener struct {
 	Options map[string]string `json:"options,omitempty"`
 	// Files are the contents of the options that name a file, by option key.
 	Files map[string]string `json:"files,omitempty"`
+	// Access, if set, is what each session on this listener may reach, by the
+	// user its handshake proved. The edge enforces it in a firewall table it
+	// owns (internal/edge/access.go).
+	Access *Access `json:"access,omitempty"`
+}
+
+// Access is a listener's policy for traffic its sessions send into the
+// network: rules in order, the first that matches decides, and Default decides
+// the rest. A session's addresses are in a rule only while the session is
+// open and its user is one the rule names, so an address nobody proved holding
+// (a protocol that reports no sessions, a session that ended) gets Default.
+type Access struct {
+	Default string       `json:"default"` // "allow" or "deny"
+	Rules   []AccessRule `json:"rules,omitempty"`
+}
+
+// AccessRule allows or denies some of a listener's sessions some destinations.
+type AccessRule struct {
+	Action string   `json:"action"`          // "allow" or "deny"
+	Users  []string `json:"users"`           // session users, exactly as the protocol proved them; "*" is every session
+	To     []string `json:"to"`              // destination prefixes, e.g. 10.78.0.0/24 or 2001:db8::/32
+	Ports  []string `json:"ports,omitempty"` // "tcp/443", "udp/53", "tcp/8000-8100", "icmp"; empty is anything
 }
 
 // Signed is a bundle as served: its exact bytes and the controller's signature
@@ -64,6 +88,8 @@ type Signed struct {
 // Limits on a bundle. They bound what an edge parses and writes to disk, and
 // are far past what an appliance needs.
 const (
+	MaxRules       = 256
+	MaxRuleItems   = 64
 	MaxListeners   = 64
 	MaxOptions     = 64
 	MaxValueBytes  = 4 << 10
@@ -126,6 +152,11 @@ func (b Bundle) Validate() error {
 			}
 			if _, dup := l.Files[k]; dup {
 				return fmt.Errorf("listener %q: %q is both an option and a file", l.Name, k)
+			}
+		}
+		if l.Access != nil {
+			if err := l.Access.validate(); err != nil {
+				return fmt.Errorf("listener %q: access: %w", l.Name, err)
 			}
 		}
 		for k, v := range l.Files {
@@ -232,4 +263,68 @@ func parseKey(text, prefix string, size int) ([]byte, error) {
 		return nil, fmt.Errorf("edgeconf: %s holds no %d-byte key", strings.TrimSuffix(prefix, ":"), size)
 	}
 	return b, nil
+}
+
+func (a *Access) validate() error {
+	if a.Default != "allow" && a.Default != "deny" {
+		return fmt.Errorf("default %q: allow or deny", a.Default)
+	}
+	if len(a.Rules) > MaxRules {
+		return fmt.Errorf("%d rules, more than %d", len(a.Rules), MaxRules)
+	}
+	for i, r := range a.Rules {
+		if r.Action != "allow" && r.Action != "deny" {
+			return fmt.Errorf("rule %d: action %q: allow or deny", i+1, r.Action)
+		}
+		if len(r.Users) == 0 || len(r.To) == 0 {
+			return fmt.Errorf("rule %d: names no users or no destinations", i+1)
+		}
+		if len(r.Users) > MaxRuleItems || len(r.To) > MaxRuleItems || len(r.Ports) > MaxRuleItems {
+			return fmt.Errorf("rule %d: more than %d users, destinations or ports", i+1, MaxRuleItems)
+		}
+		for _, u := range r.Users {
+			if u == "" || len(u) > 256 || strings.ContainsFunc(u, func(c rune) bool { return c < 0x20 || c == 0x7f }) {
+				return fmt.Errorf("rule %d: user %q", i+1, u)
+			}
+		}
+		for _, to := range r.To {
+			if _, err := netip.ParsePrefix(to); err != nil {
+				return fmt.Errorf("rule %d: destination %q is not a prefix", i+1, to)
+			}
+		}
+		for _, p := range r.Ports {
+			if _, err := ParsePort(p); err != nil {
+				return fmt.Errorf("rule %d: %w", i+1, err)
+			}
+		}
+	}
+	return nil
+}
+
+// Port is a parsed AccessRule port: a protocol and, for TCP and UDP, a range.
+type Port struct {
+	Proto    string // "tcp", "udp" or "icmp"
+	From, To uint16 // 0, 0 for icmp
+}
+
+// ParsePort reads "tcp/443", "udp/53", "tcp/8000-8100" or "icmp".
+func ParsePort(s string) (Port, error) {
+	if s == "icmp" {
+		return Port{Proto: "icmp"}, nil
+	}
+	proto, rng, ok := strings.Cut(s, "/")
+	if !ok || (proto != "tcp" && proto != "udp") {
+		return Port{}, fmt.Errorf("port %q: tcp/N, udp/N, tcp/N-M or icmp", s)
+	}
+	lo, hi, isRange := strings.Cut(rng, "-")
+	from, err1 := strconv.ParseUint(lo, 10, 16)
+	to := from
+	var err2 error
+	if isRange {
+		to, err2 = strconv.ParseUint(hi, 10, 16)
+	}
+	if err1 != nil || err2 != nil || from == 0 || to < from {
+		return Port{}, fmt.Errorf("port %q: tcp/N, udp/N, tcp/N-M or icmp", s)
+	}
+	return Port{Proto: proto, From: uint16(from), To: uint16(to)}, nil
 }

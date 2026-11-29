@@ -159,6 +159,43 @@ attributed only to a session on the same edge, by address and time: a flow
 seen by another sensor, a flow from before the session opened or after it
 closed, and a flow from an address the session did not hold are not.
 
+## Access policy
+
+A listener can say what each session may reach, by the user its handshake
+proved. Add `access` to the listener in its configuration:
+
+```json
+"access": {
+  "default": "deny",
+  "rules": [
+    {"action": "allow", "users": ["carol"], "to": ["10.78.0.30/32"], "ports": ["tcp/443", "icmp"]},
+    {"action": "deny",  "users": ["*"],     "to": ["10.78.0.20/32"]},
+    {"action": "allow", "users": ["*"],     "to": ["10.78.0.0/24"], "ports": ["udp/53"]}
+  ]
+}
+```
+
+Rules apply in order, the first match decides, and `default` decides the rest.
+`users` are matched exactly as the protocol proved them (the `user` a session
+shows: a username, a certificate's name, a WireGuard key), and `"*"` is every
+session on the listener. `to` holds prefixes. `ports` holds `tcp/N`, `udp/N`,
+`tcp/N-M` and `icmp`; leave it empty to match anything.
+
+The edge enforces the policy in one nftables table it owns, `inet netgraph_edge`:
+- Each listener gets a chain for the traffic its TUN forwards.
+- Each rule matches source addresses from a set. The set holds the addresses of
+  the sessions open now whose user the rule names: an address joins when its
+  session opens and leaves when it closes.
+- An address nobody proved holding gets `default`. That includes a session that
+  has ended, and every client of a protocol that doesn't report sessions yet.
+- The table is built only from parsed values, replaced whole, and removed when
+  the edge stops.
+
+What the policy doesn't cover:
+- Traffic to the edge itself.
+- Connections that were already established when a rule changed: they keep
+  going, and only new ones meet the new rule.
+
 ## Reading it
 
 - `GET /api/v1/vpn/sessions?from=&to=` lists the sessions that overlap the
@@ -178,7 +215,7 @@ This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
   MASQUE, L2TPv3).
 - One port for every TLS protocol. Each listener has its own port today, and a
   GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
-- Users and groups in the server, with policy compiled to the edge's own
-  firewall table.
+- Users and groups in the server, so a policy can name a group rather than
+  each user.
 - The web UI for edges and users (sessions have a VPN tab), and the edge
   shipping its events with its own credential rather than the ingest token.
