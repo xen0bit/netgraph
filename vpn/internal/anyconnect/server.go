@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xen0bit/netgraph/vpn/client"
 	"github.com/xen0bit/netgraph/vpn/dataplane"
 	"github.com/xen0bit/netgraph/vpn/internal/dtls"
 	"github.com/xen0bit/netgraph/vpn/internal/userdb"
@@ -34,11 +35,14 @@ const (
 
 // ServerConfig configures the AnyConnect server engine.
 type ServerConfig struct {
-	Users   map[string]string // username -> password
-	Pool    *dataplane.AddrPool
-	Gateway net.IP // the server's inner address (the pool's first host)
-	DNS     []net.IP
-	MTU     int
+	// Sessions, if set, is told when each authenticated client takes and gives
+	// back its address (client.SessionReporter, through the facade).
+	Sessions *client.SessionHub
+	Users    map[string]string // username -> password
+	Pool     *dataplane.AddrPool
+	Gateway  net.IP // the server's inner address (the pool's first host)
+	DNS      []net.IP
+	MTU      int
 	// Shape enables downstream traffic shaping: how much padded output each
 	// inner flow is given before shaping stops for that flow, so it bounds what
 	// shaping costs. A flow gets Shape/MTU padded packets whatever sizes it
@@ -266,11 +270,20 @@ func (s *Server) serveConnect(conn net.Conn, br *bufio.Reader, cookie string) (*
 		}
 	}
 
+	// Ready before the answer: the client may send on its tunnel the moment it
+	// reads CONNECT's 200, and its traffic must find both its route and its
+	// session. The session cookie proved the password: the username is the
+	// identity, for as long as this connection holds the address.
+	s.addClient(c)
+	if s.cfg.Sessions != nil {
+		c.session = s.cfg.Sessions.OpenSession(client.SessionEvent{
+			User: user, Auth: "password", Addrs: client.HostPrefixes(ip), Outer: client.OuterOf(conn.RemoteAddr()),
+		})
+	}
 	if err := writeConnectOK(conn, hdr); err != nil {
-		s.pool.Release(ip)
+		s.removeClient(c) // the route, any DTLS offer, the address and the session
 		return nil, err
 	}
-	s.addClient(c)
 	return c, nil
 }
 
@@ -313,6 +326,9 @@ func (s *Server) removeClient(c *serverClient) {
 		ch.close()
 	}
 	s.pool.Release(c.innerIP)
+	if c.session != 0 && s.cfg.Sessions != nil {
+		s.cfg.Sessions.CloseSession(c.session, "disconnected", time.Time{})
+	}
 	s.logger.Printf("anyconnect: %s disconnected, released %s", c.username, c.innerIP)
 }
 
@@ -377,6 +393,7 @@ type serverClient struct {
 	username string
 	innerIP  net.IP
 	appID    string
+	session  uint64 // the client.SessionHub ID of this connection's session, or zero
 
 	// dtls is this client's UDP data channel once it comes up.
 	dtls atomic.Pointer[dtlsChannel]
