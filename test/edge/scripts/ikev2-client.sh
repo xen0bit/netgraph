@@ -18,7 +18,11 @@ for i in $(seq 1 30); do
   ping -c1 -W1 10.78.0.30 >/dev/null 2>&1 && break
   sleep 1
 done
-iperf3 -c 10.78.0.30 -n 2M
+i=1
+until iperf3 -c 10.78.0.30 -p "$IPERF_PORT" -n 2M; do
+  i=$((i + 1)); [ "$i" -gt 10 ] && { echo "iperf3 never finished"; exit 1; }
+  sleep 2
+done
 touch /tmp/done
 echo "ikev2-client: done"
 wait

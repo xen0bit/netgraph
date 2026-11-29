@@ -84,7 +84,9 @@ services:
   web:
     build: { context: ../../vpn/tests/interop/wireguard }
     image: interop-wireguard
-    command: ["iperf3", "-s"]
+    # One iperf3 server per client: a server runs one test at a time.
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["for p in 5201 5202 5203 5204 5205; do iperf3 -s -p $$p & done; wait"]
     networks:
       inside: { ipv4_address: 10.78.0.30 }
 
@@ -94,6 +96,7 @@ services:
     devices: ["/dev/net/tun:/dev/net/tun"]
     environment:
       <<: *wg-keys
+      IPERF_PORT: "5201"
     volumes:
       - ./scripts/client.sh:/client.sh:ro
     command: ["/bin/sh", "/client.sh"]
@@ -111,6 +114,7 @@ services:
     volumes:
       - ./strongswan/swanctl.conf:/etc/swanctl/swanctl.conf:ro
       - ./scripts/ikev2-client.sh:/client.sh:ro
+    environment: { IPERF_PORT: "5202" }
     command: ["/bin/sh", "/client.sh"]
     networks:
       public: { ipv4_address: 198.18.1.51 }
@@ -122,7 +126,7 @@ services:
     cap_add: [NET_ADMIN]
     devices: ["/dev/net/tun:/dev/net/tun"]
     entrypoint: ["/bin/sh", "/client.sh"]
-    environment: { PROTOCOL: anyconnect, PORT: "8443", USER: carol, PASS: letmein }
+    environment: { PROTOCOL: anyconnect, PORT: "8443", USER: carol, PASS: letmein, IPERF_PORT: "5203" }
     volumes: &oc-volumes
       - pki:/pki:ro
       - ./scripts/openconnect-client.sh:/client.sh:ro
@@ -137,7 +141,7 @@ services:
     entrypoint: ["/bin/sh", "/client.sh"]
     # GlobalProtect's portal names its gateway by address alone, so a client
     # dials it on 443: the GlobalProtect listener has that port.
-    environment: { PROTOCOL: gp, PORT: "443", USER: dave, PASS: opensesame }
+    environment: { PROTOCOL: gp, PORT: "443", USER: dave, PASS: opensesame, IPERF_PORT: "5204" }
     volumes: *oc-volumes
     networks:
       public: { ipv4_address: 198.18.1.53 }
@@ -148,7 +152,7 @@ services:
     cap_add: [NET_ADMIN]
     devices: ["/dev/net/tun:/dev/net/tun"]
     entrypoint: ["/bin/sh", "/client.sh"]
-    environment: { PROTOCOL: fortinet, PORT: "10443", USER: erin, PASS: swordfish }
+    environment: { PROTOCOL: fortinet, PORT: "10443", USER: erin, PASS: swordfish, IPERF_PORT: "5205" }
     volumes: *oc-volumes
     networks:
       public: { ipv4_address: 198.18.1.54 }
