@@ -196,7 +196,11 @@ func (s *Server) signer(ctx context.Context, edge string, strict bool) func(uint
 		if err != nil {
 			return nil, err
 		}
-		b, err := expand(edge, d, creds, strict)
+		peers, err := s.cfg.Store.WGPeers(ctx, edge)
+		if err != nil {
+			return nil, err
+		}
+		b, err := expand(edge, d, creds, peers, strict)
 		if err != nil {
 			return nil, badRequest{err}
 		}
@@ -218,7 +222,7 @@ func (e badRequest) Unwrap() error { return e.error }
 // users file of verifiers, and group:NAME in an access rule becomes the
 // group's enabled members. A rule left naming nobody matches nothing either
 // way, allow or deny, so it is dropped.
-func expand(edge string, d edgeDraft, creds []store.VPNCredential, strict bool) (edgeconf.Bundle, error) {
+func expand(edge string, d edgeDraft, creds []store.VPNCredential, peers []store.WGPeer, strict bool) (edgeconf.Bundle, error) {
 	users := map[string]store.VPNCredential{}
 	groups := map[string][]string{}
 	known := map[string]bool{}
@@ -254,6 +258,25 @@ func expand(edge string, d edgeDraft, creds []store.VPNCredential, strict bool) 
 	b := edgeconf.Bundle{Edge: edge, Listeners: []edgeconf.Listener{}}
 	for _, dl := range d.Listeners {
 		l := dl.Listener
+		// A WireGuard listener's controller-made peers join its peers option,
+		// and an access rule may name one, meaning its key.
+		peerKey := map[string]string{}
+		if l.Protocol == "wireguard" {
+			var mine []store.WGPeer
+			for _, p := range peers {
+				if p.Listener == l.Name {
+					mine = append(mine, p)
+					peerKey[p.Name] = p.PublicKey
+				}
+			}
+			if len(mine) > 0 {
+				opts, err := wgPeerOptions(l.Options, mine)
+				if err != nil {
+					return b, fmt.Errorf("listener %q: %w", l.Name, err)
+				}
+				l.Options = opts
+			}
+		}
 		if len(dl.UsersFrom) > 0 {
 			if !takesVerifiers(l.Protocol) {
 				return b, fmt.Errorf("listener %q: %s needs each password itself, so it can't take users from the server", l.Name, l.Protocol)
@@ -281,9 +304,12 @@ func expand(edge string, d edgeDraft, creds []store.VPNCredential, strict bool) 
 				var named []string
 				var refs []string
 				for _, u := range r.Users {
-					if isGroupRef(u) {
+					switch {
+					case isGroupRef(u):
 						refs = append(refs, u)
-					} else {
+					case peerKey[u] != "":
+						named = append(named, peerKey[u])
+					default:
 						named = append(named, u)
 					}
 				}

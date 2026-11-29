@@ -192,6 +192,30 @@ computes its response from the password itself, so SSTP, L2TP and IKEv2's EAP
 can't take users from the server; the server refuses `users_from` on them.
 Their listeners keep their own users.
 
+## WireGuard profiles
+
+The server can make a WireGuard peer for a person's device. Use **Peers** on
+Settings → Edges, or the API:
+
+```sh
+curl -X POST -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+    https://netgraph.example:8443/api/v1/edges/branch-1/peers \
+    -d '{"listener": "office", "name": "carol-laptop", "endpoint": "vpn.example.com", "routes": ["10.0.0.0/8"]}'
+```
+
+The server:
+- generates the peer's keys and a preshared key,
+- gives it the next free address in the listener's `address` subnet,
+- signs it into the edge's configuration,
+- and answers with a client config (`[Interface]` and `[Peer]`) **once**.
+
+It keeps the public key, the address and the preshared key, which the edge
+needs too. It never keeps the private key.
+
+A session from the peer is named after it (`carol-laptop` rather than its key),
+and an access rule on its listener may name it. Deleting the peer signs it out
+of the configuration.
+
 ## Access policy
 
 A listener can say what each session may reach, by the user its handshake
@@ -248,4 +272,4 @@ This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
   MASQUE, L2TPv3).
 - One port for every TLS protocol. Each listener has its own port today, and a
   GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
-- Kicking a session from the server, and client profiles to hand out.
+- Kicking a session from the server, and QR codes for WireGuard profiles.

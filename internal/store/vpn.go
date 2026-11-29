@@ -217,7 +217,12 @@ func (s *Store) VPNSessions(ctx context.Context, from, to time.Time, limit int) 
 	if limit <= 0 || limit > 5000 {
 		limit = 500
 	}
-	rows, err := s.r.QueryContext(ctx, `SELECT v.id, se.name, v.listener, v.protocol, v.user, v.auth, v.name, v.prefixes, v.outer,
+	// A WireGuard session's user is the peer's public key; when the controller
+	// made that peer, for this edge's listener, its name is the session's.
+	rows, err := s.r.QueryContext(ctx, `SELECT v.id, se.name, v.listener, v.protocol, v.user, v.auth,
+			CASE WHEN v.name != '' THEN v.name ELSE coalesce((SELECT p.name FROM wg_peers p
+				WHERE p.edge = se.name AND p.listener = v.listener AND p.public_key = v.user), '') END,
+			v.prefixes, v.outer,
 			v.t_start, v.t_end, v.reason,
 			(SELECT count(*) FROM connections c WHERE c.vpn_session = v.id),
 			(SELECT coalesce(sum(c.bytes_out), 0) FROM connections c WHERE c.vpn_session = v.id),

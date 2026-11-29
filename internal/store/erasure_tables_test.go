@@ -54,6 +54,7 @@ var tableErasure = map[string]string{
 	"edges":             "configuration: forget and purge leave it. Holds listener secrets, so it is never archived; credentials only as hashes",
 	"vpn_users":         "configuration a person wrote: forget and purge leave it. bcrypt verifiers only, never a password",
 	"vpn_user_groups":   "configuration: follows its user",
+	"wg_peers":          "configuration a person made: forget and purge leave it. Public keys and preshared keys; never a peer's private key",
 }
 
 func TestEveryTableHasAnErasureDecision(t *testing.T) {

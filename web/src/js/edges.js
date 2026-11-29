@@ -38,6 +38,7 @@ export function edgesHTML(edges, admin) {
       <td class="num">${e.version ? Number(e.version) : ""}</td>
       <td>${e.confirmed_at ? `${Number(e.confirmed_version)} <span class="muted">${esc(ago(Date.now() - ms(e.confirmed_at)))}</span>` : ""}</td>
       <td>${admin ? `<button type="button" data-edge-listeners="${esc(e.name)}">Listeners</button>
+        <button type="button" data-edge-peers="${esc(e.name)}">Peers</button>
         <button type="button" data-edge-enroll="${esc(e.name)}" title="A new token: the edge's current credential stops working">Re-enroll</button>
         <button type="button" data-edge-delete="${esc(e.name)}">Forget</button>` : ""}</td>
     </tr>`;
@@ -102,4 +103,30 @@ export function usersHTML(users, admin) {
       <label>Password <input name="password" type="password" minlength="8" maxlength="72" autocomplete="new-password" placeholder="unchanged if empty"></label>
       <label>Groups <input name="groups" placeholder="remote, engineering" autocomplete="off"></label>
       <button type="submit">Save user</button></form>` : ""}`;
+}
+
+// peersHTML is an edge's WireGuard peers: the devices the server made
+// profiles for. A peer's client config, with its private key, is shown once,
+// when it's made.
+export function peersHTML(edge, peers) {
+  const rows = peers.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.listener)}</td><td class="mono">${esc(p.address)}</td>
+    <td class="mono" title="${esc(p.public_key)}">${esc(p.public_key.slice(0, 10))}…</td><td>${esc(stamp(ms(p.created)))}</td>
+    <td><button type="button" data-peer-delete="${Number(p.id)}" data-peer-name="${esc(p.name)}">Delete</button></td></tr>`).join("");
+  return `<h3>WireGuard peers on ${esc(edge)}</h3>
+    ${peers.length ? `<table class="mini peers"><thead><tr><th>Peer</th><th>Listener</th><th>Address</th><th>Key</th><th>Made</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="muted">None yet.</p>`}
+    <form data-peer-form="${esc(edge)}">
+      <label>Listener <input name="listener" required placeholder="office" autocomplete="off"></label>
+      <label>Peer <input name="name" required placeholder="carol-laptop" autocomplete="off"></label>
+      <label>Endpoint <input name="endpoint" required placeholder="vpn.example.com" autocomplete="off"></label>
+      <label>Routes <input name="routes" placeholder="the tunnel's subnet" autocomplete="off"></label>
+      <button type="submit">Make a profile</button>
+    </form>
+    <div data-peer-made hidden></div>`;
+}
+
+// madeHTML shows a new peer's client config, once.
+export function madeHTML(r) {
+  return `<p>The profile for <b>${esc(r.peer.name)}</b>, at ${esc(r.peer.address)}. Shown once: the server doesn't keep its private key.</p>
+    <pre class="mono" data-peer-config></pre>
+    <div class="actions"><button type="button" data-copy="">Copy</button> <button type="button" data-peer-download="${esc(r.peer.name)}">Download ${esc(r.peer.name)}.conf</button></div>`;
 }

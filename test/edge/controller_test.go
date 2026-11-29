@@ -15,12 +15,9 @@ import (
 	"github.com/xen0bit/netgraph/internal/edgeconf"
 )
 
-// compose.yml's x-wg-keys, which the WireGuard listener needs.
-const (
-	wgServerPrivate = "+IRmjL6NRpthikeXn+jGUJNLe1ZJKQaqeWubiG9+GHs="
-	wgClientPublic  = clientKey
-	wgPSK           = "cjldFdAmi69yIFhc0Sms/5Yz6boVXkMZbMJl+RzzMZM="
-)
+// The WireGuard listener's own key. Its one peer, wg-laptop, is made by the
+// server (wgPeer), keys and all.
+const wgServerPrivate = "+IRmjL6NRpthikeXn+jGUJNLe1ZJKQaqeWubiG9+GHs="
 
 func adminCall(method, path string, body any) ([]byte, error) {
 	var rd *bytes.Reader
@@ -74,8 +71,7 @@ func labListeners(t *testing.T, wan string) []labListener {
 	return []labListener{
 		ssl,
 		nat(edgeconf.Listener{Name: "office", Protocol: "wireguard", Options: map[string]string{
-			"private-key": wgServerPrivate, "address": "10.10.10.1/24", "listen-port": "51820", "tun": "wg-office",
-			"peer-public-key": wgClientPublic, "peer-preshared-key": wgPSK, "peer-allowed-ips": "10.10.10.2/32"}}),
+			"private-key": wgServerPrivate, "address": "10.10.10.1/24", "listen-port": "51820", "tun": "wg-office"}}),
 		nat(edgeconf.Listener{Name: "remote", Protocol: "ikev2", Options: map[string]string{
 			"psk": "edge-lab-psk", "id": "vpn.example.com", "public": "198.18.1.10", "pool": "10.11.11.0/24",
 			"tun": "ike-remote", "dpd-delay": "3", "dpd-timeout": "6"},
@@ -127,20 +123,48 @@ func enrollAndConfigure(t *testing.T) {
 	if _, err := adminCall("PUT", "/api/v1/edges/edge-lab/config", map[string]any{"listeners": labListeners(t, wan)}); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("docker", "compose", "-f", "compose.yml", "exec", "-T", "edge", "sh", "-c", "cat > /run/enroll.token")
-	cmd.Stdin = strings.NewReader(issued.Token + "\n")
+	writeInto(t, "edge", "/run/enroll.token", issued.Token+"\n")
+
+	// The WireGuard client's profile, made by the server.
+	b, err = adminCall("POST", "/api/v1/edges/edge-lab/peers", map[string]any{
+		"listener": "office", "name": "wg-laptop", "endpoint": "198.18.1.10", "routes": []string{"10.10.10.1/32", "10.78.0.0/24"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var made struct {
+		Peer struct {
+			PublicKey string `json:"public_key"`
+		} `json:"peer"`
+		Config string `json:"config"`
+	}
+	if err := json.Unmarshal(b, &made); err != nil || made.Config == "" {
+		t.Fatalf("making the WireGuard peer: %s, %v", b, err)
+	}
+	wgPeerKey = made.Peer.PublicKey
+	writeInto(t, "wg-client", "/run/wg0.conf", made.Config)
+}
+
+// wgPeerKey is the public key the server made for wg-laptop.
+var wgPeerKey string
+
+func writeInto(t *testing.T, svc, path, content string) {
+	t.Helper()
+	cmd := exec.Command("docker", "compose", "-f", "compose.yml", "exec", "-T", svc, "sh", "-c", "cat > "+path)
+	cmd.Stdin = strings.NewReader(content)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("handing the edge its token: %v\n%s", err, out)
+		t.Fatalf("writing %s in %s: %v\n%s", path, svc, err, out)
 	}
 }
 
 type edgeRow struct {
 	Name             string `json:"name"`
+	Version          uint64 `json:"version"`
 	ConfirmedVersion uint64 `json:"confirmed_version"`
 	Report           string `json:"report"`
 }
 
-// confirmedClean waits for the edge to confirm version 1 with every listener
+// confirmedClean waits for the edge to confirm the latest version it was
+// given (making the WireGuard peer signed a second) with every listener
 // running.
 func confirmedClean(t *testing.T) {
 	t.Helper()
@@ -152,10 +176,10 @@ func confirmedClean(t *testing.T) {
 			return false
 		}
 		last = rows[0]
-		return last.ConfirmedVersion == 1
+		return last.Version > 0 && last.ConfirmedVersion == last.Version
 	})
 	if last.Report != `{"errors":{}}` && last.Report != `{"errors":null}` {
-		t.Errorf("the edge confirmed version 1 with errors: %s", last.Report)
+		t.Errorf("the edge confirmed version %d with errors: %s", last.ConfirmedVersion, last.Report)
 	}
 }
 
