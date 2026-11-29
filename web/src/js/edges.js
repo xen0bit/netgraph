@@ -1,0 +1,85 @@
+// Settings → Edges: the netgraph-edge boxes this server controls. Anyone may see
+// which edges exist and whether they run what they were given; enrolling one,
+// and reading or writing its listeners, is an admin's, because a configuration
+// holds listener keys and passwords. Names, reports and listeners come from
+// people and edges: everything goes through esc() or textContent.
+import { esc, stamp, ago } from "./util.js";
+
+const ms = (t) => (t ? Date.parse(t) : 0);
+
+// problems reads an edge's confirm report: the listeners that aren't running,
+// and why it refused or rolled back a version (keyed "").
+export function problems(e) {
+  try {
+    const r = JSON.parse(e.report || "{}");
+    return Object.entries(r.errors || {}).map(([name, why]) => (name ? `${name}: ${why}` : why));
+  } catch {
+    return e.report ? [e.report] : [];
+  }
+}
+
+export function edgeState(e) {
+  if (e.awaiting_enrollment) return { text: "Awaiting enrollment", cls: "sev-medium" };
+  if (!e.version) return { text: "No configuration yet", cls: "" };
+  if (e.confirmed_version < e.version) return { text: `Running ${e.confirmed_version || "nothing"}, given ${e.version}`, cls: "sev-medium" };
+  return problems(e).length ? { text: "Running, with problems", cls: "sev-high" } : { text: "Running", cls: "" };
+}
+
+// edgesHTML is the whole view. admin decides whether the controls are there:
+// the server refuses them to anyone else regardless.
+export function edgesHTML(edges, admin) {
+  const rows = edges.map((e) => {
+    const st = edgeState(e);
+    const probs = problems(e);
+    return `<tr>
+      <td><b>${esc(e.name)}</b></td>
+      <td><span class="badge ${st.cls}">${esc(st.text)}</span>${probs.length ? `<ul class="sub">${probs.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}</td>
+      <td>${e.enrolled ? esc(stamp(ms(e.enrolled))) : ""}</td>
+      <td class="num">${e.version ? Number(e.version) : ""}</td>
+      <td>${e.confirmed_at ? `${Number(e.confirmed_version)} <span class="muted">${esc(ago(Date.now() - ms(e.confirmed_at)))}</span>` : ""}</td>
+      <td>${admin ? `<button type="button" data-edge-listeners="${esc(e.name)}">Listeners</button>
+        <button type="button" data-edge-enroll="${esc(e.name)}" title="A new token: the edge's current credential stops working">Re-enroll</button>
+        <button type="button" data-edge-delete="${esc(e.name)}">Forget</button>` : ""}</td>
+    </tr>`;
+  }).join("");
+  return `<p class="muted note">Edges run the VPN listeners this server signs for them (<a href="https://github.com/xen0bit/netgraph/blob/main/docs/edge.md" target="_blank" rel="noopener">docs/edge.md</a>). Each confirms what it runs; one that can't reach the server after a change puts the previous configuration back by itself.</p>
+    ${edges.length ? `<table class="mini edges"><thead><tr><th>Edge</th><th>State</th><th>Enrolled</th><th>Given</th><th>Confirmed</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<p>No edges yet.</p>`}
+    ${admin ? `<form class="edge-enroll" data-edge-enroll-form>
+      <label>Enroll an edge named <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}" placeholder="branch-1" autocomplete="off"></label>
+      <button type="submit">Enroll</button></form>
+      <div id="edge-issued" hidden></div>
+      <div id="edge-editor" hidden></div>` : `<p class="muted">An admin enrolls edges and writes their listeners.</p>`}
+    <p class="muted" id="edge-said" role="status"></p>`;
+}
+
+// issuedHTML shows an enrollment token, once: it's never shown again, and the
+// server keeps only its hash.
+export function issuedHTML(r, origin) {
+  const cmd = `netgraph-edge run -server ${origin} -token-file /etc/netgraph-edge/token \\
+  -name ${r.edge} -controller-key /etc/netgraph-edge/controller.pub \\
+  -enroll-token-file /etc/netgraph-edge/enroll.token`;
+  return `<h3>Enrollment for ${esc(r.edge)}</h3>
+    <p>Shown once. Put these two files on the edge, then start it. The token is spent on first contact; the edge keeps its own credential after that.</p>
+    <dl class="facts-list">
+      <dt>/etc/netgraph-edge/enroll.token</dt><dd><code class="mono">${esc(r.token)}</code> <button type="button" data-copy="${esc(r.token)}">Copy</button></dd>
+      <dt>/etc/netgraph-edge/controller.pub</dt><dd><code class="mono">${esc(r.controller_key.trim())}</code> <button type="button" data-copy="${esc(r.controller_key.trim())}">Copy</button></dd>
+    </dl>
+    <pre class="mono">${esc(cmd)}</pre>`;
+}
+
+// editorHTML is a listener editor: the configuration's listeners as JSON. A
+// file option (a certificate, a key, a users file) goes in "files" as its
+// content, never as a path; the edge refuses a path.
+// The caller fills the textarea with listenersText(bundle): a value set from
+// script is never parsed as markup.
+export const listenersText = (bundle) => JSON.stringify(bundle.listeners || [], null, 2);
+
+export function editorHTML(name, bundle) {
+  return `<h3>Listeners on ${esc(name)}</h3>
+    <p class="muted">Version ${Number(bundle.version || 0)}${bundle.issued ? `, signed ${esc(stamp(ms(bundle.issued)))}` : ""}. Saving signs the next version; the edge picks it up within half a minute. Options are those of <code>veepin serve &lt;protocol&gt;</code>; one that takes a file goes in <code>files</code> as the file's content.</p>
+    <form data-edge-save="${esc(name)}">
+      <textarea name="listeners" class="mono" rows="18" spellcheck="false" aria-label="Listeners, as JSON"></textarea>
+      <div class="actions"><button type="submit">Sign and save</button> <button type="button" data-edge-close>Close</button></div>
+    </form>`;
+}
