@@ -95,6 +95,58 @@ cat > /etc/netgraph-edge/listeners/forti.json <<JSON
   }
 }
 JSON
+cat > /etc/netgraph-edge/listeners/ovpn.json <<JSON
+{
+  "name": "ovpn",
+  "protocol": "openvpn",
+  "setup_nat": true,
+  "wan": "${wan}",
+  "options": {
+    "ca": "/pki/ovpn-ca.crt",
+    "cert": "/pki/ovpn-server.crt",
+    "key": "/pki/ovpn-server.key",
+    "port": "1194",
+    "pool": "10.15.15.0/24",
+    "tun": "ov-ovpn"
+  }
+}
+JSON
+cat > /etc/netgraph-edge/listeners/sstp.json <<JSON
+{
+  "name": "sstp",
+  "protocol": "sstp",
+  "setup_nat": true,
+  "wan": "${wan}",
+  "options": {
+    "cert": "/pki/server.crt",
+    "key": "/pki/server.key",
+    "user": "grace",
+    "password": "hopper",
+    "port": "4443",
+    "pool": "10.16.16.0/24",
+    "tun": "st-sstp"
+  }
+}
+JSON
+cat > /etc/netgraph-edge/listeners/pulse.json <<JSON
+{
+  "name": "pulse",
+  "protocol": "pulse",
+  "setup_nat": true,
+  "wan": "${wan}",
+  "options": {
+    "cert": "/pki/server.crt",
+    "key": "/pki/server.key",
+    "user": "heidi",
+    "pass": "trustno1",
+    "port": "9443",
+    "no-esp": "true",
+    "public": "198.18.1.10",
+    "pool": "10.17.17.0/24",
+    "tun": "pl-pulse"
+  }
+}
+JSON
 echo "edge: WAN is ${wan}"
 exec netgraph-edge run -server http://10.78.0.20:8443 -name edge-lab \
   -active-timeout 5s -flush 1s -log-level debug
