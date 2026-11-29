@@ -312,6 +312,12 @@ The code reads like prose and the comments carry the reasoning. Match it.
 
 Re-run these; don't "fix" them.
 
+- The two third-party `pq-openvpn` cells skip while the reference image's
+  OpenVPN is Debian's 2.6.14-1+deb13u3, which can't sign with an ML-DSA key in
+  either role (`openVPNWithoutMLDSASigning` in `tests/interop`). That's not a
+  flake but a peer that regressed; the cells run again by themselves when the
+  image installs another build.
+
 - `AllocsPerRun` assertions in the "Test (no race, for allocation assertions)" step.
 - A fuzz run reporting "context deadline exceeded": that's a timeout, not
   a crash.
