@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/xen0bit/netgraph/internal/edgeconf"
@@ -164,5 +165,44 @@ func TestEdgesAreOffUnderNoAuth(t *testing.T) {
 	srv, _ := edgeServer(t, false)
 	if code, _ := (edgeCall{"POST", "/api/v1/edges/branch-1/enrollment", "", "", nil}).do(t, srv.URL); code != http.StatusForbidden {
 		t.Fatalf("issued an enrollment token under -no-auth: %d", code)
+	}
+}
+
+// A controlled edge ships its events with its own credential, and only under
+// its own name: the ingest token every sensor shares isn't needed on an edge,
+// and a stolen credential can't report as another sensor.
+func TestAnEdgeIngestsWithItsOwnCredentialAsItself(t *testing.T) {
+	srv, _ := edgeServer(t, true)
+	u := srv.URL
+	_, body := edgeCall{"POST", "/api/v1/edges/branch-1/enrollment", "adm-tok", "", nil}.do(t, u)
+	var issued struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(body, &issued)
+	_, body = edgeCall{"POST", "/api/v1/edge/enroll", "", "", map[string]string{"edge": "branch-1", "token": issued.Token}}.do(t, u)
+	var cred struct{ Credential string }
+	_ = json.Unmarshal(body, &cred)
+
+	post := func(sensor, token string) int {
+		req, _ := http.NewRequest("POST", u+"/api/v1/ingest", strings.NewReader(`{"seq":1,"type":"stats","ts":"2026-10-25T12:00:00Z"}`+"\n"))
+		req.Header.Set("Content-Type", wire.ContentType)
+		req.Header.Set(wire.HeaderSensor, sensor)
+		req.Header.Set(wire.HeaderBoot, "b")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := post("branch-1", cred.Credential); code/100 != 2 {
+		t.Fatalf("the edge's own credential: %d", code)
+	}
+	if code := post("router", cred.Credential); code != http.StatusUnauthorized {
+		t.Fatalf("the edge's credential under another sensor's name: %d", code)
+	}
+	if code := post("branch-1", "in-tok"); code/100 != 2 {
+		t.Fatalf("the ingest token still works: %d", code)
 	}
 }

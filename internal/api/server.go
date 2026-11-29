@@ -385,7 +385,7 @@ func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
-	if !tokenOK(r, s.ingestToken()) {
+	if !tokenOK(r, s.ingestToken()) && !s.edgeIngest(r) {
 		httpError(w, http.StatusUnauthorized, errors.New("missing or wrong ingest token"))
 		return
 	}

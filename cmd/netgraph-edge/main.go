@@ -98,7 +98,7 @@ Run 'netgraph-edge run -h' for run's flags.
 func run(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	server := fs.String("server", envOr("NETGRAPH_SERVER", ""), "netgraph server URL, or - for JSON lines on stdout; $NETGRAPH_SERVER")
-	tokenFile := fs.String("token-file", "", "file holding the ingest token (default $NETGRAPH_TOKEN)")
+	tokenFile := fs.String("token-file", "", "file holding the ingest token (default $NETGRAPH_TOKEN); a controlled edge needs none, as it ships with its own credential")
 	name := fs.String("name", envOr("NETGRAPH_EDGE_NAME", hostname()), "edge name reported to the server")
 	listeners := fs.String("listeners", envOr("NETGRAPH_EDGE_LISTENERS", "/etc/netgraph-edge/listeners"), "directory of listener JSON files; $NETGRAPH_EDGE_LISTENERS")
 	controllerKey := fs.String("controller-key", envOr("NETGRAPH_EDGE_CONTROLLER_KEY", ""), "the controller's public key file (netgraph edge keygen). With it, the edge runs only the listeners the server signs for it, and -listeners is not read; $NETGRAPH_EDGE_CONTROLLER_KEY")
@@ -190,17 +190,28 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if token == "" {
+		if token == "" && ctl == nil {
 			log.Warn("no ingest token set: if the server requires one, every batch will be refused. Set NETGRAPH_TOKEN or -token-file")
 		}
 		tlsCfg, err := tlsConfig(*caFile, *insecure)
 		if err != nil {
 			return err
 		}
-		shipper = wire.NewShipper(wire.ShipperConfig{
+		sc := wire.ShipperConfig{
 			URL: strings.TrimRight(*server, "/"), Token: token, Sensor: *name, TLSConfig: tlsCfg,
 			FlushInterval: *flushEvery, SpoolBytes: *spoolMB << 20, Logger: log,
-		})
+		}
+		if ctl != nil {
+			// A controlled edge ships with its own credential once it has
+			// one; until then, with the ingest token if it was given one.
+			sc.TokenFunc = func() string {
+				if c := ctl.Credential(); c != "" {
+					return c
+				}
+				return token
+			}
+		}
+		shipper = wire.NewShipper(sc)
 		out = shipper
 	}
 

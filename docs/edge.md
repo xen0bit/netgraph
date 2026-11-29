@@ -36,10 +36,11 @@ stored, and the edge says once, per protocol, that they are not attributed yet.
 An edge runs either what the server signs for it (a **controlled** edge, the
 way to run one), or listener files on its own disk.
 
-It needs `CAP_NET_ADMIN` (TUN devices, addresses, iptables), `CAP_NET_RAW` (its
-capture of each TUN) and `/dev/net/tun`. It ships its events with the
-**ingest token**, as a sensor does, and appears in the sensor list under
-`-name`.
+It needs `CAP_NET_ADMIN` (TUN devices, addresses, iptables, nftables),
+`CAP_NET_RAW` (its capture of each TUN) and `/dev/net/tun`. It appears in the
+sensor list under `-name`. A controlled edge ships its events with its own
+credential, which the server accepts only under that edge's name. An edge
+running listener files uses the **ingest token**, as a sensor does.
 
 ### Controlled by the server
 
@@ -73,8 +74,8 @@ file's **content** under `files`, never as a path:
 On the edge, with the controller key and the token:
 
 ```sh
-netgraph-edge run -server https://netgraph.example:8443 -token-file /etc/netgraph-edge/token \
-    -name branch-1 -controller-key /etc/netgraph-edge/controller.pub \
+netgraph-edge run -server https://netgraph.example:8443 -name branch-1 \
+    -controller-key /etc/netgraph-edge/controller.pub \
     -enroll-token-file /etc/netgraph-edge/enroll.token
 ```
 
@@ -247,5 +248,4 @@ This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
   MASQUE, L2TPv3).
 - One port for every TLS protocol. Each listener has its own port today, and a
   GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
-- The web UI for edges and users (sessions have a VPN tab), and the edge
-  shipping its events with its own credential rather than the ingest token.
+- Kicking a session from the server, and client profiles to hand out.

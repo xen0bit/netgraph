@@ -24,10 +24,21 @@ type Emitter interface {
 	Emit(Event)
 }
 
+// token is the bearer token for the next request.
+func (s *Shipper) token() string {
+	if s.cfg.TokenFunc != nil {
+		return s.cfg.TokenFunc()
+	}
+	return s.cfg.Token
+}
+
 // ShipperConfig configures a Shipper.
 type ShipperConfig struct {
-	URL       string // server base URL; batches go to URL + "/api/v1/ingest"
-	Token     string
+	URL   string // server base URL; batches go to URL + "/api/v1/ingest"
+	Token string
+	// TokenFunc, if set, is asked for the bearer token at each request instead
+	// of Token: a controlled edge's credential, which arrives after it starts.
+	TokenFunc func() string
 	Sensor    string
 	TLSConfig *tls.Config
 
@@ -167,8 +178,8 @@ func (s *Shipper) FetchWiFiKeysSince(ctx context.Context, since int64) (*WiFiKey
 	if err != nil {
 		return nil, err
 	}
-	if s.cfg.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+s.cfg.Token)
+	if tok := s.token(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -386,8 +397,8 @@ func (s *Shipper) post(ctx context.Context, b batch) error {
 	req.Header.Set(HeaderSensor, s.cfg.Sensor)
 	req.Header.Set(HeaderBoot, s.boot)
 	req.Header.Set(HeaderVersion, strconv.Itoa(Version))
-	if s.cfg.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+s.cfg.Token)
+	if tok := s.token(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {

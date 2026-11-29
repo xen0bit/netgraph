@@ -113,6 +113,7 @@ are unix milliseconds.
 | `PUT /api/v1/vpn/users/{name}` | `{password?, groups, disabled}`: creates or changes a user; the server keeps a bcrypt verifier of `password` (8–72 bytes; omit it to keep the current one). Re-signs every edge whose configuration refers to users: `{resigned: [edge]}`. Admin |
 | `DELETE /api/v1/vpn/users/{name}` | deletes a user, and re-signs likewise. Admin |
 | `POST /api/v1/edge/enroll` | the edge's: `{edge, token}` → `{credential}`, once per token |
+| `POST /api/v1/ingest` (from an edge) | a controlled edge's batches carry its credential instead of the ingest token, accepted only when `X-Netgraph-Sensor` is that edge's name |
 | `GET /api/v1/edge/config` | the edge's, with its credential as a bearer token and `X-Netgraph-Sensor`: the signed configuration `{bundle, sig}`, or `204` |
 | `POST /api/v1/edge/confirm` | the edge's: `{version, errors}` once it runs a version (or refused or rolled one back). `409` for a version never issued |
 | `GET /api/v1/agents` | optional host agents with counts |

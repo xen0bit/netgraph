@@ -245,6 +245,18 @@ func (s *Server) edgeAuth(w http.ResponseWriter, r *http.Request) (string, bool)
 	return name, true
 }
 
+// edgeIngest reports whether an ingest request carries an enrolled edge's
+// credential under that edge's own name: a controlled edge ships its events
+// without the ingest token every sensor shares, and can only report as itself.
+func (s *Server) edgeIngest(r *http.Request) bool {
+	name := r.Header.Get(wire.HeaderSensor)
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || tok == "" || !edgeconf.ValidEdgeName(name) {
+		return false
+	}
+	return s.cfg.Store.EdgeAuthorized(r.Context(), name, hashSecret(tok)) == nil
+}
+
 // edgeFetchConfig serves the edge its signed configuration, or 204 if a person
 // hasn't written one.
 func (s *Server) edgeFetchConfig(w http.ResponseWriter, r *http.Request) {

@@ -56,8 +56,8 @@ export function edgesHTML(edges, admin) {
 // issuedHTML shows an enrollment token, once: it's never shown again, and the
 // server keeps only its hash.
 export function issuedHTML(r, origin) {
-  const cmd = `netgraph-edge run -server ${origin} -token-file /etc/netgraph-edge/token \\
-  -name ${r.edge} -controller-key /etc/netgraph-edge/controller.pub \\
+  const cmd = `netgraph-edge run -server ${origin} -name ${r.edge} \\
+  -controller-key /etc/netgraph-edge/controller.pub \\
   -enroll-token-file /etc/netgraph-edge/enroll.token`;
   return `<h3>Enrollment for ${esc(r.edge)}</h3>
     <p>Shown once. Put these two files on the edge, then start it. The token is spent on first contact; the edge keeps its own credential after that.</p>
