@@ -90,7 +90,7 @@ func TestEdgeLab(t *testing.T) {
 	compose(t, "build")
 	t.Cleanup(func() {
 		if t.Failed() {
-			for _, svc := range []string{"edge", "wg-client", "ikev2-client", "anyconnect-client", "gp-client", "fortinet-client", "server"} {
+			for _, svc := range []string{"edge", "wg-client", "ikev2-client", "anyconnect-client", "gp-client", "fortinet-client", "openvpn-client", "sstp-client", "pulse-client", "server"} {
 				out, _ := composeErr("logs", "--tail", "40", svc)
 				t.Logf("--- %s\n%s", svc, out)
 			}
@@ -108,6 +108,9 @@ func TestEdgeLab(t *testing.T) {
 		{"anyconnect-client", "ssl", "anyconnect", "carol", "password", "10.12.12.", "198.18.1.52:"},
 		{"gp-client", "gp", "gp", "dave", "password", "10.13.13.", "198.18.1.53:"},
 		{"fortinet-client", "forti", "fortinet", "erin", "password", "10.14.14.", "198.18.1.54:"},
+		{"openvpn-client", "ovpn", "openvpn", "frank-laptop", "certificate", "10.15.15.", "198.18.1.55:"},
+		{"sstp-client", "sstp", "sstp", "grace", "password", "10.16.16.", "198.18.1.56:"},
+		{"pulse-client", "pulse", "pulse", "heidi", "password", "10.17.17.", "198.18.1.57:"},
 	}
 	for _, w := range want {
 		waitFor(t, w.svc+" to finish its transfer", 2*time.Minute, func() bool {

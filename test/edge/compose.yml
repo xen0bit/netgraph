@@ -1,4 +1,4 @@
-# The edge lab: real clients of five protocols connect to netgraph-edge, reach
+# The edge lab: real clients of eight protocols connect to netgraph-edge, reach
 # a server behind it through their tunnels, and netgraph is asked who did what.
 #
 #   make edge.lab      # go test -tags edgelab ./test/edge
@@ -10,8 +10,11 @@
 #   (strongSwan, EAP)│  IKEv2 pool 10.11.11.0/24,
 #   anyconnect .52 ──┤  AnyConnect pool 10.12.12.0/24,
 #   gp .53 ──────────┤  GlobalProtect pool 10.13.13.0/24,
-#   fortinet .54 ────┘  Fortinet pool 10.14.14.0/24)
-#   (.52-.54: openconnect)
+#   fortinet .54 ────┤  Fortinet pool 10.14.14.0/24,
+#   openvpn .55 ─────┤  OpenVPN pool 10.15.15.0/24,
+#   sstp .56 ────────┤  SSTP pool 10.16.16.0/24,
+#   pulse .57 ───────┘  Pulse pool 10.17.17.0/24)
+#   (.52-.54 and .57: openconnect; .55 OpenVPN; .56 sstpc)
 #
 # The client's tunnel address is 10.10.10.2; the edge NATs it onto the inside
 # network. Nothing here reaches the real internet.
@@ -86,7 +89,7 @@ services:
     image: interop-wireguard
     # One iperf3 server per client: a server runs one test at a time.
     entrypoint: ["/bin/sh", "-c"]
-    command: ["for p in 5201 5202 5203 5204 5205; do iperf3 -s -p $$p & done; wait"]
+    command: ["for p in 5201 5202 5203 5204 5205 5206 5207 5208; do iperf3 -s -p $$p & done; wait"]
     networks:
       inside: { ipv4_address: 10.78.0.30 }
 
@@ -156,4 +159,45 @@ services:
     volumes: *oc-volumes
     networks:
       public: { ipv4_address: 198.18.1.54 }
+    depends_on: [edge, web]
+
+  pulse-client:
+    image: interop-openconnect
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    entrypoint: ["/bin/sh", "/client.sh"]
+    environment: { PROTOCOL: pulse, PORT: "9443", USER: heidi, PASS: trustno1, IPERF_PORT: "5207" }
+    volumes: *oc-volumes
+    networks:
+      public: { ipv4_address: 198.18.1.57 }
+    depends_on: [edge, web]
+
+  # The OpenVPN reference client, authenticating by certificate.
+  openvpn-client:
+    build: { context: ../../vpn/tests/interop/openvpn }
+    image: interop-openvpn
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    entrypoint: ["/bin/sh", "/client.sh"]
+    environment: { IPERF_PORT: "5206" }
+    volumes:
+      - pki:/pki:ro
+      - ./scripts/openvpn-client.sh:/client.sh:ro
+    networks:
+      public: { ipv4_address: 198.18.1.55 }
+    depends_on: [edge, web]
+
+  # sstpc and pppd. pppd sets a line discipline on its pty, which takes more
+  # than NET_ADMIN in a container.
+  sstp-client:
+    build: { context: ../../vpn/tests/interop/sstp-client }
+    image: interop-sstp-client
+    privileged: true
+    devices: ["/dev/ppp:/dev/ppp"]
+    entrypoint: ["/bin/sh", "/client.sh"]
+    environment: { IPERF_PORT: "5208" }
+    volumes:
+      - ./scripts/sstp-client.sh:/client.sh:ro
+    networks:
+      public: { ipv4_address: 198.18.1.56 }
     depends_on: [edge, web]
