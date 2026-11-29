@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -64,11 +66,38 @@ func TestWhatAChangeAffects(t *testing.T) {
 		{"CI itself runs everything", []string{".github/workflows/ci.yml"}, func(r Result) bool { return r.All }},
 		{"the web UI", []string{"web/src/js/vpn.js"}, func(r Result) bool { return r.Web && r.Lab && !r.Sensor }},
 		{"the edge lab's images", []string{"vpn/tests/interop/openconnect/Dockerfile"}, func(r Result) bool {
-			return r.EdgeLab && slices.Equal(r.Shards, []string{"*"})
+			return r.EdgeLab && slices.Equal(r.Shards, []string{"anyconnect"})
+		}},
+		{"a peer's fixtures run the shards that mount them", []string{"vpn/tests/interop/softether/sstp-init.sh"}, func(r Result) bool {
+			return slices.Equal(r.Shards, []string{"pq-softether", "softether-vpn", "sstp"})
+		}},
+		{"a shared fixture or the harness runs every shard", []string{"vpn/tests/interop/veepin/entrypoint.sh"}, func(r Result) bool {
+			return slices.Equal(r.Shards, []string{"*"})
 		}},
 	} {
 		if r := decide(tc.changed, false, graph); !tc.check(r) {
 			t.Errorf("%s: %+v", tc.name, r)
+		}
+	}
+}
+
+// Every fixture directory named is one in the repository, and every shard it
+// names is one the protocol map knows: a typo would quietly run nothing.
+func TestFixtureShardsAreReal(t *testing.T) {
+	known := map[string]bool{}
+	for _, ss := range protocolShards {
+		for _, s := range ss {
+			known[s] = true
+		}
+	}
+	for dir, ss := range fixtureShards {
+		if fi, err := os.Stat(filepath.Join("..", "..", "..", "vpn", "tests", "interop", dir)); err != nil || !fi.IsDir() {
+			t.Errorf("fixtureShards names %q, which isn't a directory under vpn/tests/interop", dir)
+		}
+		for _, s := range ss {
+			if !known[s] {
+				t.Errorf("fixtureShards[%q] names shard %q, which no protocol has", dir, s)
+			}
 		}
 	}
 }

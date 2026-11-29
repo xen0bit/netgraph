@@ -127,7 +127,8 @@ input the change touched:
   their own inputs changed.
 - **vpn/ interop:** only the shards of the protocols a change reaches. Shared
   vpn/ code (the data plane, the client and server framework, shared crypto,
-  the harness) runs every shard.
+  the harness) runs every shard. A peer's fixtures (`vpn/tests/interop/<peer>/`)
+  run only the shards that mount them.
 
 A change to `go.mod`, `go.sum`, the Makefile, `.golangci.yml`, `ci.yml` or the
 tool itself runs everything, as do pushes to main, the weekly schedule and

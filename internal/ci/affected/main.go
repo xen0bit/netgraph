@@ -293,6 +293,35 @@ var protocolShards = map[string][]string{
 	"toy":        {"toy"},
 }
 
+// fixtureShards maps a peer's fixture directory (vpn/tests/interop/<name>/,
+// the files its compose services mount) to the shards whose cells mount it.
+// A directory shared across protocols (veepin, strongswan) isn't here, so it
+// runs everything.
+var fixtureShards = map[string][]string{
+	"amneziawg":     {"amneziawg"},
+	"ocserv":        {"anyconnect"},
+	"openconnect":   {"anyconnect"},
+	"fortinet":      {"fortinet", "pq-fortinet"},
+	"gp":            {"globalprotect", "pq-gp"},
+	"l2tp-client":   {"l2tp-ipsec"},
+	"l2tp-server":   {"l2tp-ipsec"},
+	"l2tpv3":        {"l2tpv3"},
+	"ql2tpd":        {"l2tpv3"},
+	"masque":        {"masque-ip", "masque-udp", "pq-masque"},
+	"nebula":        {"nebula"},
+	"openvpn":       {"openvpn", "pq-openvpn"},
+	"openvpn-pq":    {"pq-openvpn"},
+	"pulse":         {"ivanti-connect-secure", "pq-pulse"},
+	"softether":     {"softether-vpn", "pq-softether", "sstp"},
+	"ssh-client":    {"ssh"},
+	"ssh-client-pq": {"pq-ssh"},
+	"sshd":          {"ssh"},
+	"sshd-pq":       {"pq-ssh"},
+	"sstp-client":   {"sstp"},
+	"toy":           {"toy"},
+	"wireguard":     {"wireguard"},
+}
+
 // shards picks the interop shards a change can reach. A change under vpn/
 // that belongs to no single protocol (the data plane, the client and server
 // framework, shared crypto, the interop harness itself) reaches all of them;
@@ -316,6 +345,14 @@ func shards(changed []string, all bool) []string {
 		// Documentation and the NetworkManager plugin carry no interop cells.
 		if strings.HasSuffix(f, ".md") || name == "doc" || name == "nm" || (len(parts) == 1) {
 			continue
+		}
+		if name == "tests" && len(parts) > 3 && parts[1] == "interop" {
+			if s, ok := fixtureShards[parts[2]]; ok {
+				for _, x := range s {
+					set[x] = true
+				}
+				continue
+			}
 		}
 		if s, ok := protocolShards[name]; ok {
 			for _, x := range s {
