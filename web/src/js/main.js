@@ -16,6 +16,7 @@ import { sensorStatus, sensorDetail, fleetSettingsHTML, readSettings } from "./f
 import { typeBadge, typeWhy, profileForm, presenceHTML, linksHTML, qualityHTML } from "./devices.js";
 import { Pulse } from "./pulse.js";
 import { processesSpec, programDetail } from "./processes.js";
+import { sessionsSpec, sessionDetail } from "./vpn.js";
 import { blockedBy, settingsHTML as dnsSettingsHTML, homeCard as dnsHomeCard } from "./dns.js";
 
 const $ = (s) => document.querySelector(s);
@@ -70,6 +71,7 @@ const areas = {
   map: { tabs: [["graph", "Map"]] },
   devices: { tabs: [["devices", "Devices"], ["presence", "Presence"], ["links", "To confirm"], ["passport", "Passport"]] },
   processes: { tabs: [["processes", "Programs"]] },
+  vpn: { tabs: [["sessions", "Sessions"]] },
   activity: { tabs: [["flows", "Connections"], ["destinations", "Destinations"], ["dns", "DNS"], ["facts", "Facts"], ["pulse", "Pulse"], ["quality", "Internet"]] },
   findings: { tabs: [["findings", "Inbox"], ["anomalies", "This window"], ["incidents", "Incidents"], ["insights", "Insights"], ["policy", "Policy"], ["manage", "Manage"]], tools: `<button id="whatif-open" type="button" title="Test a proposed policy against observed traffic">What-if</button>` },
   wifi: { tabs: [["wifi", "Networks"], ["airspace", "Airspace"]] },
@@ -616,6 +618,22 @@ function openProgram(p) {
   $("#panel-body").onclick = null;
 }
 
+function openSession(v) {
+  $("#panel").hidden = false;
+  openTitle = "";
+  updateTitle();
+  ++entityReq;
+  state.open = `vpn:${v.id}`;
+  $("#panel-body").innerHTML = sessionDetail(v);
+  $("#panel-body").onclick = (e) => {
+    const b = e.target.closest("[data-vpn-filter]");
+    if (!b) return;
+    state.filter = b.dataset.vpnFilter;
+    $("#filter").value = state.filter;
+    selectTab("flows");
+  };
+}
+
 function openSensor(s) {
   $("#panel").hidden = false;
   openTitle = "";
@@ -883,7 +901,7 @@ async function copyClick(e) {
   setTimeout(() => { b.textContent = "Copy"; }, 2000);
 }
 
-const tablePath = { devices: "devices", processes: "processes", flows: "flows", destinations: "destinations", dns: "dns", facts: "facts", wifi: "wifi", sensors: "sensors", anomalies: "anomalies", incidents: "incidents" };
+const tablePath = { devices: "devices", processes: "processes", sessions: "vpn/sessions", flows: "flows", destinations: "destinations", dns: "dns", facts: "facts", wifi: "wifi", sensors: "sensors", anomalies: "anomalies", incidents: "incidents" };
 
 // showRefreshError replaces stale content with the failure and a way to ask
 // again. The footer still says what happened; this says it where the data was.
@@ -1210,6 +1228,7 @@ const tables = {
     id: (i) => `incident:${i.id}`,
   },
   processes: { ...processesSpec(when), open: (p) => openProgram(p) },
+  sessions: { ...sessionsSpec(when), open: (v) => openSession(v) },
   sensors: {
     cols: ["Sensor", "Status", "Version", "Interfaces", "First seen", "Last seen", "Packets", "Kernel drops", "Active flows", "Evicted", "Queued", "Sent", "Send errors"],
     num: [6, 7, 8, 9, 10, 11, 12],
@@ -1339,7 +1358,7 @@ async function loadMore(t) {
 }
 
 // Tables the CSV export endpoint doesn't serve: their own CSV button does.
-const noExport = new Set(["sensors", "processes"]);
+const noExport = new Set(["sensors", "processes", "sessions"]);
 
 function exportAll(t) {
   if (!tablePath[t] || noExport.has(t)) return;
