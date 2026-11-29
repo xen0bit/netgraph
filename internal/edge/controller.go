@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/xen0bit/netgraph/internal/edgeconf"
@@ -58,7 +59,7 @@ type Controller struct {
 	// production. It runs before Apply, so a listener starts under its policy.
 	SetAccess func(map[string]edgeconf.Access) error
 
-	credential string
+	credential atomic.Pointer[string]
 	applied    uint64                     // the version running and confirmed
 	policy     map[string]edgeconf.Access // that version's access policy
 	// rolledBack is a version this edge applied and couldn't confirm. It is not
@@ -68,6 +69,17 @@ type Controller struct {
 	// unreported is what the edge has to tell the controller once it can.
 	unreported map[string]string
 }
+
+// Credential is the edge's credential, or "" before it enrolls. A controlled
+// edge ships its events with it (wire.ShipperConfig.TokenFunc).
+func (c *Controller) Credential() string {
+	if p := c.credential.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+func (c *Controller) setCredential(s string) { c.credential.Store(&s) }
 
 // ListenerDir is where a controlled edge's listener files live.
 func (c *Controller) ListenerDir() string { return filepath.Join(c.StateDir, "listeners") }
@@ -96,7 +108,7 @@ func (c *Controller) Prepare() error {
 		return err
 	}
 	if b, err := os.ReadFile(filepath.Join(c.StateDir, "credential")); err == nil {
-		c.credential = strings.TrimSpace(string(b))
+		c.setCredential(strings.TrimSpace(string(b)))
 	}
 	raw, err := os.ReadFile(filepath.Join(c.StateDir, "applied.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -157,7 +169,7 @@ func (c *Controller) Run(ctx context.Context) {
 }
 
 func (c *Controller) step(ctx context.Context) error {
-	if c.credential == "" {
+	if c.Credential() == "" {
 		if err := c.enroll(ctx); err != nil {
 			return err
 		}
@@ -197,7 +209,7 @@ func (c *Controller) enroll(ctx context.Context) error {
 	if err := writeFileAtomic(filepath.Join(c.StateDir, "credential"), []byte(out.Credential+"\n")); err != nil {
 		return err
 	}
-	c.credential = out.Credential
+	c.setCredential(out.Credential)
 	c.Logger.Info("edge: enrolled with the controller", "edge", c.Name)
 	return nil
 }
@@ -379,7 +391,7 @@ func (c *Controller) do(ctx context.Context, method, path string, body []byte, a
 	}
 	req.Header.Set(wire.HeaderSensor, c.Name)
 	if auth {
-		req.Header.Set("Authorization", "Bearer "+c.credential)
+		req.Header.Set("Authorization", "Bearer "+c.Credential())
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
