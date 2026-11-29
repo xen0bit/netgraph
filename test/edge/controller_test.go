@@ -65,8 +65,11 @@ func labListeners(t *testing.T, wan string) []edgeconf.Listener {
 			"psk": "edge-lab-psk", "id": "vpn.example.com", "public": "198.18.1.10", "pool": "10.11.11.0/24",
 			"tun": "ike-remote", "dpd-delay": "3", "dpd-timeout": "6"},
 			Files: map[string]string{"eap-users": "alice:wonderland\n"}}),
+		// carol may reach her iperf3 server and ping, and nothing else.
 		nat(edgeconf.Listener{Name: "ssl", Protocol: "anyconnect", Options: map[string]string{
-			"user": "carol", "password": "letmein", "port": "8443", "pool": "10.12.12.0/24", "tun": "ac-ssl"}, Files: tls()}),
+			"user": "carol", "password": "letmein", "port": "8443", "pool": "10.12.12.0/24", "tun": "ac-ssl"}, Files: tls(),
+			Access: &edgeconf.Access{Default: "deny", Rules: []edgeconf.AccessRule{
+				{Action: "allow", Users: []string{"carol"}, To: []string{"10.78.0.30/32"}, Ports: []string{"tcp/5203", "icmp"}}}}}),
 		nat(edgeconf.Listener{Name: "gp", Protocol: "gp", Options: map[string]string{
 			"user": "dave", "pass": "opensesame", "port": "443", "esp-port": "4501", "public": "198.18.1.10",
 			"pool": "10.13.13.0/24", "tun": "gp-gp"}, Files: tls()}),
@@ -140,5 +143,22 @@ func confirmedClean(t *testing.T) {
 	})
 	if last.Report != `{"errors":{}}` && last.Report != `{"errors":null}` {
 		t.Errorf("the edge confirmed version 1 with errors: %s", last.Report)
+	}
+}
+
+// accessEnforced checks carol's policy in force: her own transfer got
+// through (the caller checked), her address is in the allow rule's set, and
+// any other destination is dropped at the edge.
+func accessEnforced(t *testing.T) {
+	t.Helper()
+	table := compose(t, "exec", "-T", "edge", "nft", "list", "table", "inet", "netgraph_edge")
+	if !strings.Contains(table, "10.12.12.") || !strings.Contains(table, `iifname "ac-ssl"`) {
+		t.Errorf("the edge's access table lacks carol's session:\n%s", table)
+	}
+	out, err := composeErr("exec", "-T", "anyconnect-client", "iperf3", "-c", "10.78.0.30", "-p", "5201", "-n", "64K", "--connect-timeout", "3000")
+	if err == nil {
+		t.Errorf("carol reached a port her policy doesn't allow:\n%s", out)
+	} else if strings.Contains(out, "busy") {
+		t.Errorf("carol's connection to a denied port was answered (the server was busy), not dropped:\n%s", out)
 	}
 }

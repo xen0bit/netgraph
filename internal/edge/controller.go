@@ -54,9 +54,13 @@ type Controller struct {
 	// Apply reconciles the listeners to the directory and reports each one's
 	// error by name; Edge.ApplyListeners in production.
 	Apply func() map[string]string
+	// SetAccess replaces the listeners' access policy; Edge.SetAccess in
+	// production. It runs before Apply, so a listener starts under its policy.
+	SetAccess func(map[string]edgeconf.Access) error
 
 	credential string
-	applied    uint64 // the version running and confirmed
+	applied    uint64                     // the version running and confirmed
+	policy     map[string]edgeconf.Access // that version's access policy
 	// rolledBack is a version this edge applied and couldn't confirm. It is not
 	// tried again: if the version itself cut the edge off, retrying would cut
 	// it off on every poll. A person pushes a newer one.
@@ -109,6 +113,31 @@ func (c *Controller) Prepare() error {
 		return fmt.Errorf("edge: the configuration on disk: %w", err)
 	}
 	c.applied = b.Version
+	c.policy = policyOf(b)
+	return nil
+}
+
+// AppliedAccess is the access policy of the version the edge runs, for the
+// edge to enforce from its first listener on.
+func (c *Controller) AppliedAccess() map[string]edgeconf.Access { return c.policy }
+
+func policyOf(b edgeconf.Bundle) map[string]edgeconf.Access {
+	p := map[string]edgeconf.Access{}
+	for _, l := range b.Listeners {
+		if l.Access != nil {
+			p[l.Name] = *l.Access
+		}
+	}
+	return p
+}
+
+func (c *Controller) setAccess(p map[string]edgeconf.Access) map[string]string {
+	if c.SetAccess == nil {
+		return nil
+	}
+	if err := c.SetAccess(p); err != nil {
+		return map[string]string{"": fmt.Sprintf("access policy: %v", err)}
+	}
 	return nil
 }
 
@@ -212,7 +241,10 @@ func (c *Controller) apply(ctx context.Context, s edgeconf.Signed, b edgeconf.Bu
 	if err := writeListeners(dir, prev, next); err != nil {
 		return err
 	}
+	policy := policyOf(b)
+	accessErrs := c.setAccess(policy)
 	errs := c.Apply()
+	maps.Copy(errs, accessErrs)
 	c.Logger.Info("edge: applied configuration", "version", b.Version, "listeners", len(next), "errors", len(errs))
 
 	deadline := time.Now().Add(c.ConfirmWithin)
@@ -227,6 +259,7 @@ func (c *Controller) apply(ctx context.Context, s edgeconf.Signed, b edgeconf.Bu
 			if err := writeListeners(dir, next, prev); err != nil {
 				return fmt.Errorf("edge: rolling back: %w", err)
 			}
+			c.setAccess(c.policy)
 			c.Apply()
 			c.rolledBack = b.Version
 			c.unreported = map[string]string{"": fmt.Sprintf("version %d rolled back: the edge could not confirm it with the controller within %s", b.Version, c.ConfirmWithin)}
@@ -242,6 +275,7 @@ func (c *Controller) apply(ctx context.Context, s edgeconf.Signed, b edgeconf.Bu
 		return err
 	}
 	c.applied = b.Version
+	c.policy = policy
 	c.prune(b.Version)
 	return nil
 }

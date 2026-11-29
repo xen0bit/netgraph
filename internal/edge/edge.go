@@ -34,6 +34,7 @@ import (
 
 	"github.com/xen0bit/netgraph/internal/buildinfo"
 	"github.com/xen0bit/netgraph/internal/capture"
+	"github.com/xen0bit/netgraph/internal/edgeconf"
 	"github.com/xen0bit/netgraph/internal/flow"
 	"github.com/xen0bit/netgraph/internal/sensor"
 	"github.com/xen0bit/netgraph/internal/wire"
@@ -58,6 +59,10 @@ type Config struct {
 	// NoHostnet skips the supervisor's host networking, for tests.
 	NoHostnet bool
 
+	// Firewall enforces listeners' access policy (access.go); nil means the
+	// edge can't, and says so if a policy asks it to.
+	Firewall Firewall
+
 	StatsEvery time.Duration // default 60s
 	HelloEvery time.Duration // default 10m
 }
@@ -77,6 +82,8 @@ type Edge struct {
 	// nextSession numbers sessions across every listener and rebuild, so the
 	// server's (boot, listener, ID) key never sees a hub's restarted count.
 	nextSession atomic.Uint64
+
+	acc *access
 
 	mu       sync.Mutex
 	captures map[string]*tunCapture // listener name -> its TUN's capture
@@ -117,6 +124,7 @@ func New(cfg Config) *Edge {
 		Flow: cfg.Flow, Logger: cfg.Logger,
 		IsLocal: func(a netip.Addr) bool { return (*e.local.Load())(a) },
 	}, cfg.Out)
+	e.acc = newAccess(cfg.Firewall, cfg.Logger)
 	e.mgr = supervisor.NewManager(cfg.ListenerDir, cfg.Logger, cfg.Constructor)
 	if cfg.NoHostnet {
 		e.mgr.SetCommander(func(string, ...string) ([]byte, error) { return nil, nil })
@@ -124,6 +132,10 @@ func New(cfg Config) *Edge {
 	e.mgr.SetHooks(e.listenerStarted, e.listenerStopped)
 	return e
 }
+
+// SetAccess replaces the listeners' access policy, by listener name, and
+// rebuilds the edge's firewall table from it and the sessions open now.
+func (e *Edge) SetAccess(p map[string]edgeconf.Access) error { return e.acc.setPolicy(p) }
 
 // Reload reconciles the listeners to the directory again: the SIGHUP path.
 func (e *Edge) Reload() error { return e.mgr.Apply() }
@@ -162,6 +174,7 @@ func (e *Edge) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			err := e.mgr.Close()
+			e.acc.close()
 			now := time.Now()
 			e.proc.Flush(now, "shutdown")
 			e.emitStats(now)
@@ -219,6 +232,8 @@ func (e *Edge) listenerStarted(cfg supervisor.ListenerConfig, srv client.Server)
 		old.stop()
 	}
 	go e.read(ctx, c)
+	// Before the server serves: its traffic meets its policy from the first packet.
+	e.acc.listenerUp(cfg.Name, iface)
 	e.refreshLocal()
 	e.signalChange()
 }
@@ -237,6 +252,7 @@ func (e *Edge) listenerStopped(cfg supervisor.ListenerConfig, srv client.Server)
 	if c != nil {
 		c.stop()
 	}
+	e.acc.listenerDown(cfg.Name, srv.TUNName())
 	e.refreshLocal()
 	e.signalChange()
 }
@@ -254,8 +270,11 @@ func (e *Edge) sessionHook(cfg supervisor.ListenerConfig) func(client.SessionEve
 			id = e.nextSession.Add(1)
 			ids[ev.ID] = id
 		}
-		if !ev.Open {
+		if ev.Open {
+			e.acc.sessionOpen(cfg.Name, id, ev.User, ev.Addrs)
+		} else {
 			delete(ids, ev.ID)
+			e.acc.sessionClose(cfg.Name, id)
 		}
 		e.cfg.Out.Emit(wire.Event{Type: wire.TypeVPNSession, TS: ev.Time, VPNSession: &wire.VPNSession{
 			Listener: cfg.Name, Protocol: cfg.Protocol, ID: id, Open: ev.Open,

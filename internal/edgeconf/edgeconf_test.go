@@ -119,3 +119,31 @@ func FuzzOpen(f *testing.F) {
 		_, _ = Open(pub, Signed{Bundle: bundle, Sig: sig}, "branch-1")
 	})
 }
+
+// An access policy holds only what the edge can turn into firewall rules
+// from parsed values: allow or deny, prefixes, ports. Anything else is
+// refused before it is signed, so text in a rule can never become a rule.
+func TestAccessHoldsOnlyWhatParses(t *testing.T) {
+	ok := &Access{Default: "deny", Rules: []AccessRule{{Action: "allow", Users: []string{"carol", "CN=frank laptop"}, To: []string{"10.78.0.0/24", "2001:db8::/32"}, Ports: []string{"tcp/443", "udp/53", "tcp/8000-8100", "icmp"}}}}
+	b := testBundle()
+	b.Listeners[0].Access = ok
+	if err := b.Validate(); err != nil {
+		t.Fatalf("a good policy: %v", err)
+	}
+	for name, a := range map[string]*Access{
+		"no default":               {Rules: ok.Rules},
+		"odd action":               {Default: "deny", Rules: []AccessRule{{Action: "accept", Users: []string{"*"}, To: []string{"10.0.0.0/8"}}}},
+		"no users":                 {Default: "deny", Rules: []AccessRule{{Action: "allow", To: []string{"10.0.0.0/8"}}}},
+		"a host, not a prefix":     {Default: "deny", Rules: []AccessRule{{Action: "allow", Users: []string{"*"}, To: []string{"10.0.0.1; drop"}}}},
+		"a port range upside down": {Default: "deny", Rules: []AccessRule{{Action: "allow", Users: []string{"*"}, To: []string{"10.0.0.0/8"}, Ports: []string{"tcp/90-80"}}}},
+		"port zero":                {Default: "deny", Rules: []AccessRule{{Action: "allow", Users: []string{"*"}, To: []string{"10.0.0.0/8"}, Ports: []string{"udp/0"}}}},
+		"sctp":                     {Default: "deny", Rules: []AccessRule{{Action: "allow", Users: []string{"*"}, To: []string{"10.0.0.0/8"}, Ports: []string{"sctp/1"}}}},
+		"a newline in a user":      {Default: "deny", Rules: []AccessRule{{Action: "allow", Users: []string{"carol\n}"}, To: []string{"10.0.0.0/8"}}}},
+	} {
+		b := testBundle()
+		b.Listeners[0].Access = a
+		if err := b.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

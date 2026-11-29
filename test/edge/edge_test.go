@@ -138,6 +138,7 @@ func TestEdgeLab(t *testing.T) {
 		}
 		return true
 	})
+	accessEnforced(t)
 	for _, w := range want {
 		s := byListener[w.listener]
 		if s.Sensor != "edge-lab" || s.Protocol != w.protocol || s.User != w.user || s.Auth != w.auth {
