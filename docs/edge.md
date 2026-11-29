@@ -159,6 +159,38 @@ attributed only to a session on the same edge, by address and time: a flow
 seen by another sensor, a flow from before the session opened or after it
 closed, and a flow from an address the session did not hold are not.
 
+## VPN users
+
+Users can be kept once, at the server, instead of in each listener. Manage them
+on **Settings → Edges** in the web UI, or through the API:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+    https://netgraph.example:8443/api/v1/vpn/users/carol -d '{"password": "…", "groups": ["remote"]}'
+```
+
+A listener takes its users from the server with `"users_from"`, which names
+users and `group:NAME`:
+
+```json
+{"name": "ssl", "protocol": "anyconnect", "users_from": ["group:remote", "dave"], …}
+```
+
+An access rule may also name `group:NAME`.
+
+When the server signs a configuration, it writes the selected users into the
+listener's users file and puts each group's members into the rules, so an edge
+never learns what a group is. Adding, changing, disabling or deleting a user
+re-signs every edge whose configuration refers to users, and the edge picks up
+the new version within half a minute.
+
+The server keeps only a **bcrypt verifier** for each user, never a password.
+That works for protocols where the client sends the password and the server
+checks it: AnyConnect, GlobalProtect, Fortinet, Ivanti and Cisco. MS-CHAPv2
+computes its response from the password itself, so SSTP, L2TP and IKEv2's EAP
+can't take users from the server; the server refuses `users_from` on them.
+Their listeners keep their own users.
+
 ## Access policy
 
 A listener can say what each session may reach, by the user its handshake
@@ -215,7 +247,5 @@ This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
   MASQUE, L2TPv3).
 - One port for every TLS protocol. Each listener has its own port today, and a
   GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
-- Users and groups in the server, so a policy can name a group rather than
-  each user.
 - The web UI for edges and users (sessions have a VPN tab), and the edge
   shipping its events with its own credential rather than the ingest token.

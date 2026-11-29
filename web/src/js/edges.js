@@ -83,3 +83,23 @@ export function editorHTML(name, bundle) {
       <div class="actions"><button type="submit">Sign and save</button> <button type="button" data-edge-close>Close</button></div>
     </form>`;
 }
+
+// usersHTML is the VPN users card: people who may log in to listeners that
+// take their users from the server. Only a verifier is kept, so a password is
+// typed here once and never shown.
+export function usersHTML(users, admin) {
+  const rows = users.map((u) => `<tr>
+      <td><b>${esc(u.name)}</b>${u.disabled ? ` <span class="badge sev-medium">Disabled</span>` : ""}</td>
+      <td>${(u.groups || []).map((g) => `<span class="badge">${esc(g)}</span>`).join(" ")}</td>
+      <td>${esc(stamp(ms(u.updated)))}</td>
+      <td>${admin ? `<button type="button" data-vpnuser-toggle="${esc(u.name)}" data-groups="${esc((u.groups || []).join(","))}" data-disabled="${u.disabled ? "1" : ""}">${u.disabled ? "Enable" : "Disable"}</button>
+        <button type="button" data-vpnuser-delete="${esc(u.name)}">Delete</button>` : ""}</td></tr>`).join("");
+  return `<h3>VPN users</h3>
+    <p class="muted">People who may log in to listeners that take their users from here (<code>"users_from": ["group:remote"]</code>), on AnyConnect, GlobalProtect, Fortinet, Ivanti and Cisco. An access rule may name <code>group:NAME</code>. Only a bcrypt verifier is kept; a change reaches every edge that refers to users as a new version.</p>
+    ${users.length ? `<table class="mini vpn-users"><thead><tr><th>User</th><th>Groups</th><th>Changed</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p>No VPN users yet.</p>`}
+    ${admin ? `<form class="vpnuser-form" data-vpnuser-form>
+      <label>User <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9._@+\\-]{0,63}" autocomplete="off"></label>
+      <label>Password <input name="password" type="password" minlength="8" maxlength="72" autocomplete="new-password" placeholder="unchanged if empty"></label>
+      <label>Groups <input name="groups" placeholder="remote, engineering" autocomplete="off"></label>
+      <button type="submit">Save user</button></form>` : ""}`;
+}

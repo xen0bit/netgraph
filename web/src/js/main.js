@@ -17,7 +17,7 @@ import { typeBadge, typeWhy, profileForm, presenceHTML, linksHTML, qualityHTML }
 import { Pulse } from "./pulse.js";
 import { processesSpec, programDetail } from "./processes.js";
 import { sessionsSpec, sessionDetail } from "./vpn.js";
-import { edgesHTML, issuedHTML, editorHTML, listenersText } from "./edges.js";
+import { edgesHTML, issuedHTML, editorHTML, listenersText, usersHTML } from "./edges.js";
 import { blockedBy, settingsHTML as dnsSettingsHTML, homeCard as dnsHomeCard } from "./dns.js";
 
 const $ = (s) => document.querySelector(s);
@@ -812,12 +812,13 @@ function renderSettings() {
 // admin, enrolling and each edge's listeners. The server refuses those to
 // anyone else whatever the page shows.
 async function renderEdges(seq) {
-  const edges = await track(api("edges"));
+  const [edges, users] = await Promise.all([track(api("edges")), track(api("vpn/users"))]);
   if (seq !== refreshSeq) return;
   const el = $("#edges-body");
   const keepEditor = $("#edge-editor") && !$("#edge-editor").hidden ? $("#edge-editor") : null;
-  el.innerHTML = edgesHTML(edges || [], can("admin"));
+  el.innerHTML = edgesHTML(edges || [], can("admin")) + `<section class="card">${usersHTML(users || [], can("admin"))}</section>`;
   if (keepEditor) $("#edge-editor").replaceWith(keepEditor);
+  const resigned = (r) => (r?.resigned?.length ? ` Re-signed for ${r.resigned.join(", ")}.` : "");
   const said = (msg, bad = false) => { const s = $("#edge-said"); s.textContent = msg; s.classList.toggle("inline-error", bad); };
   const showIssued = (r) => { const box = $("#edge-issued"); box.innerHTML = issuedHTML(r, location.origin); box.hidden = false; };
   const openEditor = async (name) => {
@@ -830,9 +831,20 @@ async function renderEdges(seq) {
   el.onsubmit = async (e) => {
     const enroll = e.target.closest("[data-edge-enroll-form]");
     const save = e.target.closest("[data-edge-save]");
-    if (!enroll && !save) return;
+    const user = e.target.closest("[data-vpnuser-form]");
+    if (!enroll && !save && !user) return;
     e.preventDefault();
     try {
+      if (user) {
+        const f = new FormData(user);
+        const name = String(f.get("name") || "").trim();
+        const body = { groups: String(f.get("groups") || "").split(",").map((g) => g.trim()).filter(Boolean) };
+        if (f.get("password")) body.password = String(f.get("password"));
+        const r = await send("PUT", `vpn/users/${encodeURIComponent(name)}`, body);
+        await renderEdges(refreshSeq);
+        said(`Saved ${name}.${resigned(r)}`);
+        return;
+      }
       if (enroll) {
         const name = String(new FormData(enroll).get("name") || "").trim();
         const r = await send("POST", `edges/${encodeURIComponent(name)}/enrollment`, {});
@@ -850,9 +862,23 @@ async function renderEdges(seq) {
     } catch (err) { said(err.message, true); }
   };
   el.onclick = async (e) => {
-    const b = e.target.closest("[data-edge-listeners], [data-edge-enroll], [data-edge-delete], [data-edge-close]");
+    const b = e.target.closest("[data-edge-listeners], [data-edge-enroll], [data-edge-delete], [data-edge-close], [data-vpnuser-toggle], [data-vpnuser-delete]");
     if (!b) return;
     try {
+      if (b.dataset.vpnuserToggle) {
+        const name = b.dataset.vpnuserToggle;
+        const r = await send("PUT", `vpn/users/${encodeURIComponent(name)}`, { groups: b.dataset.groups ? b.dataset.groups.split(",") : [], disabled: !b.dataset.disabled });
+        await renderEdges(refreshSeq);
+        said(`${b.dataset.disabled ? "Enabled" : "Disabled"} ${name}.${resigned(r)}`);
+        return;
+      }
+      if (b.dataset.vpnuserDelete) {
+        if (!window.confirm(`Delete ${b.dataset.vpnuserDelete}? They can't log in to any listener that takes its users from here.`)) return;
+        const r = await send("DELETE", `vpn/users/${encodeURIComponent(b.dataset.vpnuserDelete)}`);
+        await renderEdges(refreshSeq);
+        said(`Deleted ${b.dataset.vpnuserDelete}.${resigned(r)}`);
+        return;
+      }
       if (b.dataset.edgeListeners) await openEditor(b.dataset.edgeListeners);
       else if (b.dataset.edgeEnroll) {
         if (!window.confirm(`Re-enroll ${b.dataset.edgeEnroll}? Its current credential stops working until it enrolls with the new token.`)) return;

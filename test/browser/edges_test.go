@@ -46,6 +46,19 @@ func TestEdgesTab(t *testing.T) {
 		const f = document.querySelector('[data-edge-save="branch-1"]'); if (!f) return false;
 		f.listeners.value = "{not json"; f.requestSubmit();
 		return document.querySelector("#edge-said").textContent.includes("Not JSON"); })()`)
+	// A VPN user: saved with a password, in a group, then disabled.
+	s.eval(`(() => {
+		const f = document.querySelector("[data-vpnuser-form]");
+		f.name.value = "carol"; f.password.value = "correct horse"; f.groups.value = "remote, eng";
+		f.requestSubmit(); return true; })()`, nil)
+	s.waitFor("carol in the list with her groups", `[...document.querySelectorAll("table.vpn-users tr")].some((r) => r.textContent.includes("carol") && r.textContent.includes("remote") && r.textContent.includes("eng"))`)
+	s.eval(`document.querySelector('[data-vpnuser-toggle="carol"]').click()`, nil)
+	s.waitFor("carol disabled", `[...document.querySelectorAll("table.vpn-users tr")].some((r) => r.textContent.includes("carol") && r.textContent.includes("Disabled"))`)
+	var leaked bool
+	s.eval(`document.body.textContent.includes("correct horse") || document.body.textContent.includes("$2a$")`, &leaked)
+	if leaked {
+		t.Error("a password or verifier is on the page")
+	}
 	var bad bool
 	s.eval(`!!document.querySelector("#edges-body img") || !!window.pwned`, &bad)
 	if bad {

@@ -51,13 +51,28 @@ func fileFrom(t *testing.T, svc, path string) string {
 	return compose(t, "exec", "-T", svc, "cat", path)
 }
 
+// labListener is a listener as a person writes it: users_from takes its
+// users from the server.
+type labListener struct {
+	edgeconf.Listener
+	UsersFrom []string `json:"users_from,omitempty"`
+}
+
 // labListeners is the edge's whole configuration, as a person would write
-// it at the server: certificates and user lists travel as content.
-func labListeners(t *testing.T, wan string) []edgeconf.Listener {
+// it at the server: certificates and user lists travel as content, and carol
+// is a server-held user in group remote.
+func labListeners(t *testing.T, wan string) []labListener {
 	cert, key := fileFrom(t, "anyconnect-client", "/pki/server.crt"), fileFrom(t, "anyconnect-client", "/pki/server.key")
 	tls := func() map[string]string { return map[string]string{"cert": cert, "key": key} }
-	nat := func(l edgeconf.Listener) edgeconf.Listener { l.SetupNAT, l.WAN = true, wan; return l }
-	return []edgeconf.Listener{
+	nat := func(l edgeconf.Listener) labListener { l.SetupNAT, l.WAN = true, wan; return labListener{Listener: l} }
+	ssl := nat(edgeconf.Listener{Name: "ssl", Protocol: "anyconnect", Options: map[string]string{
+		"port": "8443", "pool": "10.12.12.0/24", "tun": "ac-ssl"}, Files: tls(),
+		// remote may reach their iperf3 server and ping, and nothing else.
+		Access: &edgeconf.Access{Default: "deny", Rules: []edgeconf.AccessRule{
+			{Action: "allow", Users: []string{"group:remote"}, To: []string{"10.78.0.30/32"}, Ports: []string{"tcp/5203", "icmp"}}}}})
+	ssl.UsersFrom = []string{"group:remote"}
+	return []labListener{
+		ssl,
 		nat(edgeconf.Listener{Name: "office", Protocol: "wireguard", Options: map[string]string{
 			"private-key": wgServerPrivate, "address": "10.10.10.1/24", "listen-port": "51820", "tun": "wg-office",
 			"peer-public-key": wgClientPublic, "peer-preshared-key": wgPSK, "peer-allowed-ips": "10.10.10.2/32"}}),
@@ -65,11 +80,6 @@ func labListeners(t *testing.T, wan string) []edgeconf.Listener {
 			"psk": "edge-lab-psk", "id": "vpn.example.com", "public": "198.18.1.10", "pool": "10.11.11.0/24",
 			"tun": "ike-remote", "dpd-delay": "3", "dpd-timeout": "6"},
 			Files: map[string]string{"eap-users": "alice:wonderland\n"}}),
-		// carol may reach her iperf3 server and ping, and nothing else.
-		nat(edgeconf.Listener{Name: "ssl", Protocol: "anyconnect", Options: map[string]string{
-			"user": "carol", "password": "letmein", "port": "8443", "pool": "10.12.12.0/24", "tun": "ac-ssl"}, Files: tls(),
-			Access: &edgeconf.Access{Default: "deny", Rules: []edgeconf.AccessRule{
-				{Action: "allow", Users: []string{"carol"}, To: []string{"10.78.0.30/32"}, Ports: []string{"tcp/5203", "icmp"}}}}}),
 		nat(edgeconf.Listener{Name: "gp", Protocol: "gp", Options: map[string]string{
 			"user": "dave", "pass": "opensesame", "port": "443", "esp-port": "4501", "public": "198.18.1.10",
 			"pool": "10.13.13.0/24", "tun": "gp-gp"}, Files: tls()}),
@@ -110,6 +120,9 @@ func enrollAndConfigure(t *testing.T) {
 	}
 	if err := json.Unmarshal(b, &issued); err != nil || issued.Token == "" {
 		t.Fatalf("enrollment: %s, %v", b, err)
+	}
+	if _, err := adminCall("PUT", "/api/v1/vpn/users/carol", map[string]any{"password": "letmein-now", "groups": []string{"remote"}}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := adminCall("PUT", "/api/v1/edges/edge-lab/config", map[string]any{"listeners": labListeners(t, wan)}); err != nil {
 		t.Fatal(err)

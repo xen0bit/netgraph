@@ -42,7 +42,7 @@ func TestEdgeEnrollmentAndConfigVersions(t *testing.T) {
 	}
 
 	for want := uint64(1); want <= 2; want++ {
-		v, err := st.SetEdgeConfig(ctx, "branch-1", func(v uint64) ([]byte, error) { return []byte{byte(v)}, nil })
+		v, err := st.SetEdgeConfig(ctx, "branch-1", []byte("{}"), func(v uint64, _ []byte) ([]byte, error) { return []byte{byte(v)}, nil })
 		if err != nil || v != want {
 			t.Fatalf("SetEdgeConfig = %d, %v; want %d", v, err, want)
 		}
