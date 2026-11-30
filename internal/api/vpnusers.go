@@ -292,7 +292,7 @@ func expand(edge string, d edgeDraft, creds []store.VPNCredential, peers []store
 		// A WireGuard listener's controller-made peers join its peers option,
 		// and an access rule may name one, meaning its key.
 		peerKey := map[string]string{}
-		if l.Protocol == "wireguard" {
+		if takesPeers(l.Protocol) {
 			var mine []store.WGPeer
 			for _, p := range peers {
 				if p.Listener == l.Name {

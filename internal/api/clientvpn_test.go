@@ -225,7 +225,7 @@ func TestManagedClientsConnectByProtocol(t *testing.T) {
 	}
 
 	// The profile a client writes from it.
-	files, sum, err := v.Profile("/state/vpn", "", "KEY")
+	files, sum, err := v.Profile("/state/vpn", "", "KEY", "")
 	if err != nil || sum == "" || !strings.Contains(string(files["/state/vpn/profiles/netgraph.json"]), `"cert": "/state/vpn/files/cert"`) || string(files["/state/vpn/files/key"]) != "KEY" {
 		t.Fatalf("profile: %v %v", files, err)
 	}
@@ -301,4 +301,101 @@ func FuzzCSRKey(f *testing.F) {
 			t.Fatalf("a key with no digest: %v %q", k, sum)
 		}
 	})
+}
+
+// AmneziaWG is WireGuard in disguise: a netgraph-client gets a peer for the
+// key it made, as on WireGuard, and a profile carrying the listener's
+// disguise, which both ends must share, and the option its own private key
+// goes in. A person's device isn't offered one: its config couldn't say the
+// disguise.
+func TestManagedClientsOnAmneziaWG(t *testing.T) {
+	srv, pubText := edgeServer(t, true)
+	pub, _ := edgeconf.ParsePublicKey(pubText)
+	u := srv.URL
+	ok := func(c edgeCall) []byte {
+		t.Helper()
+		code, body := c.do(t, u)
+		if code/100 != 2 {
+			t.Fatalf("%s %s: %d %s", c.method, c.path, code, body)
+		}
+		return body
+	}
+	var issued struct{ Token string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/edges/branch/enrollment", "adm-tok", "", nil}), &issued)
+	var edgeCred struct{ Credential string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/edge/enroll", "", "", map[string]string{"edge": "branch", "token": issued.Token}}), &edgeCred)
+
+	serverKey := wgKey(make([]byte, 32))
+	serverPub, _ := wgPublic(serverKey)
+	ok(edgeCall{"PUT", "/api/v1/edges/branch/config", "adm-tok", "", map[string]any{"listeners": []any{
+		map[string]any{"name": "awg", "protocol": "amneziawg", "options": map[string]string{
+			"private-key": serverKey, "address": "10.79.0.1/24", "listen-port": "51999",
+			"type-init": "1185921471", "type-resp": "1449393287", "pad-init": "37", "pad-resp": "91"}},
+	}}})
+	if code, body := (edgeCall{"POST", "/api/v1/edges/branch/peers", "adm-tok", "", map[string]any{"listener": "awg", "name": "phone", "endpoint": "vpn.example"}}).do(t, u); code != http.StatusBadRequest || !strings.Contains(string(body), "netgraph-client") {
+		t.Fatalf("a person's peer on AmneziaWG: %d %s", code, body)
+	}
+
+	var iss struct{ Token string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/clients/box/enrollment", "adm-tok", "", map[string]any{"roles": []string{"vpn"}}}), &iss)
+	var c struct{ Credential string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/client/enroll", "", "", map[string]string{"client": "box", "token": iss.Token}}), &c)
+	clientPriv := wgKey(append(make([]byte, 31), 7))
+	clientPub, _ := wgPublic(clientPriv)
+	manifest := func() *clientproto.VPN {
+		t.Helper()
+		var m clientproto.Manifest
+		_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/client/manifest", c.Credential, "", clientproto.Report{Allowed: []string{"vpn"}, VPNKey: clientPub}}), &m)
+		return m.VPN
+	}
+	manifest() // reports its key
+	ok(edgeCall{"PUT", "/api/v1/clients/box/vpn", "adm-tok", "", map[string]any{"edge": "branch", "listener": "awg", "endpoint": "vpn.example", "routes": []string{"10.79.0.0/24", "192.168.5.0/24"}}})
+
+	v := manifest()
+	if v == nil || v.Protocol != "amneziawg" || v.WireGuard() || v.WGKeyOption != "private-key" || v.Secret != "" {
+		t.Fatalf("box's profile: %+v", v)
+	}
+	want := map[string]string{"endpoint": "vpn.example:51999", "public-key": serverPub, "address": "10.79.0.2/32", "allowed-ips": "10.79.0.0/24,192.168.5.0/24",
+		"type-init": "1185921471", "type-resp": "1449393287", "pad-init": "37", "pad-resp": "91"}
+	for k, val := range want {
+		if v.Options[k] != val {
+			t.Errorf("option %s = %q, want %q", k, v.Options[k], val)
+		}
+	}
+	if v.Options["preshared-key"] == "" || v.Options["private-key"] != "" {
+		t.Errorf("keys: %+v", v.Options)
+	}
+	files, _, err := v.Profile("/state/vpn", "", "", clientPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prof struct{ Options map[string]string }
+	_ = json.Unmarshal(files["/state/vpn/profiles/netgraph.json"], &prof)
+	if prof.Options["private-key"] != clientPriv {
+		t.Errorf("the profile's private key: %q", prof.Options["private-key"])
+	}
+
+	// The edge has the peer, for the client's key.
+	var s edgeconf.Signed
+	_ = json.Unmarshal(ok(edgeCall{"GET", "/api/v1/edge/config", edgeCred.Credential, "branch", nil}), &s)
+	b, err := edgeconf.Open(pub, s, "branch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if peers := b.Listeners[0].Options["peers"]; !strings.Contains(peers, clientPub) || !strings.Contains(peers, v.Options["preshared-key"]) || !strings.Contains(peers, "10.79.0.2/32") {
+		t.Fatalf("the listener's peers: %s", peers)
+	}
+	// A client reporting another key gets nothing for the old peer.
+	var m clientproto.Manifest
+	other, _ := wgPublic(wgKey(append(make([]byte, 31), 9)))
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/client/manifest", c.Credential, "", clientproto.Report{Allowed: []string{"vpn"}, VPNKey: other}}), &m)
+	if m.VPN != nil {
+		t.Errorf("a profile for a key the client no longer holds: %+v", m.VPN)
+	}
+	// Disconnected, the peer goes.
+	ok(edgeCall{"DELETE", "/api/v1/clients/box/vpn", "adm-tok", "", nil})
+	_ = json.Unmarshal(ok(edgeCall{"GET", "/api/v1/edge/config", edgeCred.Credential, "branch", nil}), &s)
+	if b, _ = edgeconf.Open(pub, s, "branch"); strings.Contains(b.Listeners[0].Options["peers"], clientPub) {
+		t.Error("a disconnected client's peer is still at the edge")
+	}
 }

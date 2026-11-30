@@ -82,6 +82,10 @@ type VPN struct {
 	Cert       string `json:"cert,omitempty"`
 	CertOption string `json:"cert_option,omitempty"`
 	KeyOption  string `json:"key_option,omitempty"`
+	// WGKeyOption is the option taking the client's own WireGuard private key
+	// (AmneziaWG), which never leaves it: the server made a peer for its
+	// public half.
+	WGKeyOption string `json:"wg_key_option,omitempty"`
 }
 
 // WireGuard is whether v is a WireGuard peer, connected with a wg-quick config.

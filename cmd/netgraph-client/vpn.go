@@ -133,7 +133,7 @@ func (s *supervisor) vpnConfig(v *clientproto.VPN) string {
 		s.vpn.secret = v.Secret
 	}
 	if !v.WireGuard() {
-		files, sum, err := v.Profile(s.vpn.profileDir(), s.vpn.secret, s.vpn.keyPEM)
+		files, sum, err := v.Profile(s.vpn.profileDir(), s.vpn.secret, s.vpn.keyPEM, s.vpn.private)
 		if err != nil {
 			s.log.Warn("the VPN profile the server sent", "protocol", v.Protocol, "err", err)
 			return ""

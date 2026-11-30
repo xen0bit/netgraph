@@ -205,6 +205,9 @@ the server makes for it:
   leave it out). IKEv2 and OpenVPN listeners need a `cert` and `key` of their
   own for this.
 
+A WireGuard or AmneziaWG listener with no peer yet runs and accepts nobody
+until the server makes its first.
+
 Each client is the user `<name>@client`, a name no VPN user may take. The server
 refuses `managed_clients` on a protocol that can't tell one machine from
 another.

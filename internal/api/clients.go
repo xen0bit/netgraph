@@ -343,7 +343,7 @@ func (s *Server) clientVPN(ctx context.Context, name string, rep clientproto.Rep
 	if err != nil || c.VPN == nil {
 		return nil, err
 	}
-	if c.VPN.Protocol != "" && c.VPN.Protocol != "wireguard" {
+	if !takesPeers(c.VPN.Protocol) && c.VPN.Protocol != "" {
 		cred, err := s.cfg.Store.ClientVPNCredFor(ctx, name)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nil
@@ -380,6 +380,9 @@ func (s *Server) clientVPN(ctx context.Context, name string, rep clientproto.Rep
 	}
 	for _, p := range peers {
 		if p.ID == c.VPN.PeerID && p.PublicKey == rep.VPNKey {
+			if c.VPN.Protocol == "amneziawg" {
+				return s.awgProfile(ctx, c, p)
+			}
 			return &clientproto.VPN{Edge: c.VPN.Edge, Listener: c.VPN.Listener, Endpoint: c.VPN.Endpoint, ServerKey: c.VPN.ServerKey,
 				Address: p.Address, Routes: c.VPN.Routes, DNS: c.VPN.DNS, PresharedB: p.PSK}, nil
 		}
@@ -401,6 +404,30 @@ func (s *Server) dropClientVPN(ctx context.Context, name string, v *store.Client
 	if s.cfg.EdgeKey != nil {
 		_, _ = s.cfg.Store.SetEdgeConfig(ctx, v.Edge, nil, s.signer(ctx, v.Edge, false))
 	}
+}
+
+// awgProfile is what a client connects to an AmneziaWG listener with: its
+// peer, as a veepin profile, with the listener's disguise, which the two ends
+// must share. The client puts in its own private key.
+func (s *Server) awgProfile(ctx context.Context, c store.Client, p store.WGPeer) (*clientproto.VPN, error) {
+	l, err := s.draftListenerOf(ctx, c.VPN.Edge, c.VPN.Listener)
+	if err != nil || l.Protocol != "amneziawg" {
+		return nil, nil // changed under it: a person reconnects it
+	}
+	v := &clientproto.VPN{Edge: c.VPN.Edge, Listener: c.VPN.Listener, Endpoint: c.VPN.Endpoint, Routes: c.VPN.Routes, DNS: c.VPN.DNS,
+		Protocol: "amneziawg", WGKeyOption: "private-key", Options: map[string]string{
+			"endpoint": c.VPN.Endpoint, "public-key": c.VPN.ServerKey, "address": p.Address,
+			"allowed-ips": strings.Join(c.VPN.Routes, ","), "preshared-key": p.PSK,
+		}}
+	if len(c.VPN.DNS) > 0 {
+		v.Options["dns"] = strings.Join(c.VPN.DNS, ",")
+	}
+	for _, k := range awgObfuscation {
+		if val := l.Options[k]; val != "" {
+			v.Options[k] = val
+		}
+	}
+	return v, nil
 }
 
 // setClientVPN connects a client's vpn role through an edge's WireGuard
@@ -436,7 +463,7 @@ func (s *Server) setClientVPN(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err)
 		return
 	}
-	if l.Protocol != "wireguard" {
+	if !takesPeers(l.Protocol) {
 		s.setManagedClientVPN(w, r, c, body.Edge, l, body.wgPeerReq)
 		return
 	}
@@ -455,6 +482,9 @@ func (s *Server) setClientVPN(w http.ResponseWriter, r *http.Request) {
 	}
 	v := &store.ClientVPN{Edge: body.Edge, Listener: m.peer.Listener, Endpoint: m.endpoint, ServerKey: m.serverPub, PeerID: m.peer.ID,
 		Address: m.peer.Address, Routes: m.routes, DNS: body.DNS}
+	if l.Protocol != "wireguard" {
+		v.Protocol = l.Protocol
+	}
 	if err := s.cfg.Store.SetClientVPN(r.Context(), name, v); err != nil {
 		s.fail(w, err)
 		return

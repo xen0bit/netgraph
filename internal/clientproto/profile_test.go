@@ -18,7 +18,7 @@ func FuzzProfile(f *testing.F) {
 		if json.Unmarshal([]byte(raw), &v) != nil {
 			return
 		}
-		files, _, err := v.Profile("/state/vpn", secret, "KEY")
+		files, _, err := v.Profile("/state/vpn", secret, "KEY", "")
 		if err != nil {
 			return
 		}

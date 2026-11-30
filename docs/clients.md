@@ -208,13 +208,14 @@ what updates it.
 A client allowed `vpn` connects its machine through one of an edge's listeners,
 the one an admin picks in its panel under Fleet → Clients. Any protocol whose
 listener can tell one machine from another works: the listener has
-`"managed_clients": true` in its configuration (WireGuard listeners always take
-them). The server makes and keeps what the protocol needs, and the client
+`"managed_clients": true` in its configuration (WireGuard and AmneziaWG
+listeners always take them). The server makes and keeps what the protocol needs, and the client
 connects as `<name>@client`:
 
 | Protocols | The machine proves itself with | What the server keeps |
 |---|---|---|
 | WireGuard | its own key; the server makes a peer for its public half | the peer and its preshared key |
+| AmneziaWG | the same, with the listener's disguise (`type-*`, `pad-*`) in its profile | the peer and its preshared key |
 | IKEv2, OpenVPN | a certificate the server's VPN CA signs for a key the client made | the certificate; the CA |
 | AnyConnect, GlobalProtect, Fortinet, Pulse, Cisco | a random secret the server made for it | a bcrypt verifier |
 | SSTP, L2TP, SoftEther | a random secret the server made for it | the secret, which the edge needs |
@@ -236,8 +237,9 @@ connects as `<name>@client`:
   certificate, or, for L2TP and Cisco, the group key their protocols share.
 
 MASQUE (one token shared by every client), L2TPv3 (no authentication), Nebula
-(its CA's key isn't the server's), SSH (its clients choose their own tunnel
-address) and AmneziaWG aren't offered to managed clients.
+(its lighthouse reports no sessions, and can't refuse a forgotten machine's
+certificate) and SSH (its clients choose their own tunnel address) aren't
+offered to managed clients.
 
 The connection routes only the listener's subnet, or the routes the admin
 named: it's never full-tunnel unless the routes say `0.0.0.0/0`. It reconnects
