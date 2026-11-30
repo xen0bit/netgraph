@@ -148,6 +148,7 @@ was proved.
 | OpenVPN | the push reply assigns an address, after TLS verified the client certificate | the certificate's common name, or its whole subject (`certificate`) | the control channel ends (`disconnected`), or the client is silent past ping-restart (`unreachable`, timed at its last packet) |
 | SSTP | the data path opens: MS-CHAPv2 proved the password and the crypto binding tied it to the TLS session | the username (`password`) | the connection ends |
 | Ivanti (Pulse) | the gateway finishes configuring the client | the username (`password`) | the connection ends |
+| SoftEther | the login's challenge proves the password, and the session is given an address (`10.70.0.x`; veepin's server names it in the welcome, as the segment has no DHCP) | the username (`password`) | the connection ends |
 | IKEv2 | IKE_AUTH assigns an address | the EAP username (`eap-mschapv2`), or the IKE identity a certificate matched (`certificate`) or the PSK covered (`psk`) | the peer's Delete ends the IKE SA and its lease goes back to the pool; or a peer silent through the liveness checks (`dpd-delay`, `dpd-timeout`: 30 s and 150 s by default) is ended (`unreachable`, timed at its last authenticated packet); or the listener stops. An IKE SA rekey moves the session with the lease |
 
 `auth` says how far to trust `user`. Under a PSK every client shares one key,
@@ -288,8 +289,8 @@ Sessions follow the raw records for retention, and `db purge` removes them.
 
 This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
 
-- Sessions for the other protocols (SoftEther, Cisco IPsec, L2TP, SSH, Nebula,
-  MASQUE, L2TPv3).
+- Sessions for the other protocols (Cisco IPsec, L2TP, SSH, Nebula, MASQUE,
+  L2TPv3).
 - One port for every TLS protocol. Each listener has its own port today, and a
   GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
 - Kicking a session from the server, and QR codes for WireGuard profiles.

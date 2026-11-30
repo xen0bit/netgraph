@@ -78,10 +78,13 @@ func labListeners(t *testing.T, wan string) []labListener {
 		ssl,
 		nat(edgeconf.Listener{Name: "office", Protocol: "wireguard", Options: map[string]string{
 			"private-key": wgServerPrivate, "address": "10.10.10.1/24", "listen-port": "51820", "tun": "wg-office"}}),
-		nat(edgeconf.Listener{Name: "remote", Protocol: "ikev2", Options: map[string]string{
+		// IKE has one pair of ports, so the one IKEv2 listener takes alice by
+		// EAP and managed clients by certificate: with a certificate of its
+		// own, which a PSK or EAP client never sees.
+		managed(nat(edgeconf.Listener{Name: "remote", Protocol: "ikev2", Options: map[string]string{
 			"psk": "edge-lab-psk", "id": "vpn.example.com", "public": "198.18.1.10", "pool": "10.11.11.0/24",
 			"tun": "ike-remote", "dpd-delay": "3", "dpd-timeout": "6"},
-			Files: map[string]string{"eap-users": "alice:wonderland\n"}}),
+			Files: map[string]string{"eap-users": "alice:wonderland\n", "cert": cert, "key": key}})),
 		managed(nat(edgeconf.Listener{Name: "gp", Protocol: "gp", Options: map[string]string{
 			"user": "dave", "pass": "opensesame", "port": "443", "esp-port": "4501", "public": "198.18.1.10",
 			"pool": "10.13.13.0/24", "tun": "gp-gp"}, Files: tls()})),
@@ -102,6 +105,10 @@ func labListeners(t *testing.T, wan string) []labListener {
 			"private-key": wgServerPrivate, "address": "10.18.18.1/24", "listen-port": "51821", "tun": "aw-awg",
 			"type-init": "1185921471", "type-resp": "1449393287", "type-cookie": "2017226371", "type-trans": "1593712340",
 			"pad-init": "37", "pad-resp": "91"}})),
+		// SoftEther's challenge needs the secret itself: the edge holds each
+		// managed client's, beside ivan's.
+		managed(nat(edgeconf.Listener{Name: "se", Protocol: "softether", Options: map[string]string{
+			"user": "ivan", "pass": "tank", "port": "5555", "tun": "se-se"}, Files: tls()})),
 		managed(nat(edgeconf.Listener{Name: "pulse", Protocol: "pulse", Options: map[string]string{
 			"user": "heidi", "pass": "trustno1", "port": "9443", "no-esp": "true", "public": "198.18.1.10",
 			"pool": "10.17.17.0/24", "tun": "pl-pulse"}, Files: tls()})),

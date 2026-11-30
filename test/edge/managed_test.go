@@ -45,10 +45,11 @@ func clientCall(cred, path string, body any) ([]byte, error) {
 // managedClients connects a netgraph-client's vpn role through each listener
 // that takes managed clients, one at a time, with real veepin: the server
 // makes each machine its credential (a secret kept as a verifier for the SSL
-// VPNs, one the edge holds for SSTP, a certificate for its own key for
-// OpenVPN), the client's profile is what clientproto makes of the server's
-// answer, and each reaches the inside network and shows at the server as
-// "<name>@client". If this fails, the server hands a machine a profile that
+// VPNs, one the edge holds for SSTP and SoftEther, a certificate for its own
+// key for OpenVPN and IKEv2, a peer for its WireGuard key on AmneziaWG), the
+// client's profile is what clientproto makes of the server's answer, and each
+// reaches the inside network and shows at the server as "<name>@client" (or
+// its key, for AmneziaWG). If this fails, the server hands a machine a profile that
 // doesn't connect, or a session that isn't the machine's.
 func managedClients(t *testing.T) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -68,6 +69,8 @@ func managedClients(t *testing.T) {
 		{"sstp", "sstp", "password"},
 		{"ovpn", "openvpn", "certificate"},
 		{"awg", "amneziawg", "public-key"},
+		{"remote", "ikev2", "certificate"},
+		{"se", "softether", "password"},
 	} {
 		t.Run(tc.protocol, func(t *testing.T) {
 			name := "m-" + tc.listener

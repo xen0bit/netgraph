@@ -130,8 +130,15 @@ func TestEdgeLab(t *testing.T) {
 		})
 	}
 	byListener := map[string]session{}
+	var seen []session
+	defer func() {
+		if t.Failed() {
+			t.Logf("sessions at the server: %+v", seen)
+		}
+	}()
 	waitFor(t, "every session and its traffic at the server", time.Minute, func() bool {
 		all, err := sessions()
+		seen = all
 		if err != nil || len(all) != len(want) {
 			return false
 		}
