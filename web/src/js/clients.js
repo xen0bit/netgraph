@@ -8,7 +8,7 @@ export const roles = [
   ["sensor", "Sensor", "Captures traffic: a router or a mirror port (Linux)"],
   ["agent", "Host agent", "Names the program behind each connection (Linux, macOS, Windows)"],
   ["edge", "Edge", "Runs the VPN listeners signed under Edges (Linux)"],
-  ["vpn", "VPN", "Connects this machine through an edge's WireGuard listener (Linux, macOS)"],
+  ["vpn", "VPN", "Connects this machine through an edge's listener: WireGuard, or any that takes managed clients (Linux, macOS)"],
 ];
 
 const ms = (t) => (t ? Date.parse(t) : 0);
@@ -40,7 +40,7 @@ export function clientsHTML(clients, dist, admin) {
       <td>${badge(st.text, st.cls)}</td>
       <td>${esc(running)}</td>
       <td>${c.last_seen ? esc(ago(Date.now() - ms(c.last_seen))) : ""}</td>
-      <td>${c.vpn ? `${esc(c.vpn.edge)}/${esc(c.vpn.listener)} <span class="mono">${esc(c.vpn.address)}</span>` : ""}</td>
+      <td>${c.vpn ? `${esc(c.vpn.edge)}/${esc(c.vpn.listener)} <span class="mono">${esc(c.vpn.address || c.vpn.protocol || "")}</span>` : ""}</td>
     </tr>`;
   }).join("");
   const offer = !dist?.enabled
@@ -100,10 +100,12 @@ export function clientDetail(c, dist, edges, admin) {
   ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
   const wg = (edges || []).map((e) => `<option value="${esc(e.name)}">${esc(e.name)}</option>`).join("");
   const vpn = !(c.roles || []).includes("vpn") ? "" : c.vpn
-    ? `<h3>VPN</h3><p>Connects through <b>${esc(c.vpn.edge)}</b>/${esc(c.vpn.listener)} at <span class="mono">${esc(c.vpn.endpoint)}</span>, as <span class="mono">${esc(c.vpn.address)}</span>.</p>
+    ? `<h3>VPN</h3><p>Connects through <b>${esc(c.vpn.edge)}</b>/${esc(c.vpn.listener)} at <span class="mono">${esc(c.vpn.endpoint)}</span>, ${c.vpn.protocol && c.vpn.protocol !== "wireguard"
+      ? `over ${esc(c.vpn.protocol)}, as <span class="mono">${esc(c.name)}@client</span>`
+      : `as <span class="mono">${esc(c.vpn.address)}</span>`}.</p>
       ${admin ? `<p><button type="button" data-client-vpn-clear="${esc(c.name)}">Disconnect</button></p>` : ""}`
     : `<h3>VPN</h3>${!c.vpn_key ? `<p class="muted">Waiting for the machine to report its WireGuard key: run it with <code>-roles</code> including vpn.</p>`
-      : admin ? `<p class="muted">The machine made its own WireGuard key; the server makes a peer for its public key on an edge's WireGuard listener.</p>
+      : admin ? `<p class="muted">On a WireGuard listener the server makes a peer for the key the machine made. On any other listener with <code>"managed_clients": true</code> it makes the machine a credential of its own (a certificate for its key, or a secret), and it connects as <span class="mono">${esc(c.name)}@client</span>.</p>
       <form data-client-vpn="${esc(c.name)}">
         <label>Edge <select name="edge" required>${wg}</select></label>
         <label>Listener <input name="listener" required placeholder="office" autocomplete="off"></label>

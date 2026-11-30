@@ -1,0 +1,250 @@
+package api
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/xen0bit/netgraph/internal/clientproto"
+	"github.com/xen0bit/netgraph/internal/edgeconf"
+)
+
+func testCertPEM(t *testing.T) (string, string) {
+	t.Helper()
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "vpn.example"}, DNSNames: []string{"vpn.example"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	kd, _ := x509.MarshalPKCS8PrivateKey(k)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kd}))
+}
+
+func testCSR(t *testing.T) (string, *ecdsa.PrivateKey) {
+	t.Helper()
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "whatever the client says"}}, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), k
+}
+
+// A netgraph-client's vpn role connects through any listener a person marked
+// managed_clients, in the protocol's own way:
+//   - a password protocol gets a secret made for the machine and kept as a
+//     verifier, sent once and replaced if the client says it lacks it;
+//   - an MS-CHAPv2 one gets a secret the edge holds as it is;
+//   - a certificate one gets a certificate the server's VPN CA signs for the
+//     client's own key, which the listener then trusts.
+//
+// Each is "<name>@client". Forgetting the machine takes it out of the edge's
+// configuration. A protocol with no way to tell one machine from another isn't
+// offered. If this fails, a machine connects with what another holds, or
+// keeps connecting once it's forgotten.
+func TestManagedClientsConnectByProtocol(t *testing.T) {
+	srv, pubText := edgeServer(t, true)
+	pub, _ := edgeconf.ParsePublicKey(pubText)
+	u := srv.URL
+	ok := func(c edgeCall) []byte {
+		t.Helper()
+		code, body := c.do(t, u)
+		if code/100 != 2 {
+			t.Fatalf("%s %s: %d %s", c.method, c.path, code, body)
+		}
+		return body
+	}
+	var issued struct{ Token string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/edges/branch/enrollment", "adm-tok", "", nil}), &issued)
+	var edgeCred struct{ Credential string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/edge/enroll", "", "", map[string]string{"edge": "branch", "token": issued.Token}}), &edgeCred)
+	bundle := func() edgeconf.Bundle {
+		t.Helper()
+		var s edgeconf.Signed
+		_ = json.Unmarshal(ok(edgeCall{"GET", "/api/v1/edge/config", edgeCred.Credential, "branch", nil}), &s)
+		b, err := edgeconf.Open(pub, s, "branch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	listener := func(b edgeconf.Bundle, name string) edgeconf.Listener {
+		for _, l := range b.Listeners {
+			if l.Name == name {
+				return l
+			}
+		}
+		t.Fatalf("no listener %s", name)
+		return edgeconf.Listener{}
+	}
+
+	cert, key := testCertPEM(t)
+	tls := map[string]string{"cert": cert, "key": key}
+	if code, body := (edgeCall{"PUT", "/api/v1/edges/branch/config", "adm-tok", "", map[string]any{"listeners": []any{
+		map[string]any{"name": "tok", "protocol": "masque", "managed_clients": true, "files": tls},
+	}}}).do(t, u); code != http.StatusBadRequest || !strings.Contains(string(body), "shared by every client") {
+		t.Fatalf("a protocol that can't tell machines apart: %d %s", code, body)
+	}
+	if code, body := (edgeCall{"PUT", "/api/v1/edges/branch/config", "adm-tok", "", map[string]any{"listeners": []any{
+		map[string]any{"name": "ike", "protocol": "ikev2", "managed_clients": true, "options": map[string]string{"psk": "p", "id": "vpn.example"}},
+	}}}).do(t, u); code != http.StatusBadRequest || !strings.Contains(string(body), "certificate of its own") {
+		t.Fatalf("certificates for clients of a listener with none of its own: %d %s", code, body)
+	}
+	ok(edgeCall{"PUT", "/api/v1/edges/branch/config", "adm-tok", "", map[string]any{"listeners": []any{
+		map[string]any{"name": "ssl", "protocol": "anyconnect", "managed_clients": true, "options": map[string]string{"port": "8443", "user": "carol", "password": "static"}, "files": tls},
+		map[string]any{"name": "sstp", "protocol": "sstp", "managed_clients": true, "files": tls},
+		map[string]any{"name": "ovpn", "protocol": "openvpn", "managed_clients": true, "options": map[string]string{"cipher": "AES-256-GCM"},
+			"files": map[string]string{"ca": "OWN-CA\n", "cert": cert, "key": key, "tls-crypt": "STATIC-KEY"}},
+		map[string]any{"name": "plain", "protocol": "fortinet", "files": tls},
+	}}})
+	if code, _ := (edgeCall{"PUT", "/api/v1/vpn/users/x@client", "adm-tok", "", map[string]any{"password": "p"}}).do(t, u); code != http.StatusBadRequest {
+		t.Errorf("a VPN user named as a machine: %d", code)
+	}
+
+	// Three machines, enrolled, each connected through one listener.
+	machine := func(name string) string {
+		t.Helper()
+		var iss struct{ Token string }
+		_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/clients/" + name + "/enrollment", "adm-tok", "", map[string]any{"roles": []string{"vpn"}}}), &iss)
+		var c struct{ Credential string }
+		_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/client/enroll", "", "", map[string]string{"client": name, "token": iss.Token}}), &c)
+		return c.Credential
+	}
+	manifest := func(cred string, rep clientproto.Report) *clientproto.VPN {
+		t.Helper()
+		rep.Allowed = []string{"vpn"}
+		var m clientproto.Manifest
+		_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/client/manifest", cred, "", rep}), &m)
+		return m.VPN
+	}
+	laptop, kiosk, server := machine("laptop"), machine("kiosk"), machine("server")
+	if code, body := (edgeCall{"PUT", "/api/v1/clients/laptop/vpn", "adm-tok", "", map[string]any{"edge": "branch", "listener": "plain", "endpoint": "vpn.example"}}).do(t, u); code != http.StatusBadRequest || !strings.Contains(string(body), "managed_clients") {
+		t.Fatalf("a listener that doesn't take managed clients: %d %s", code, body)
+	}
+	ok(edgeCall{"PUT", "/api/v1/clients/laptop/vpn", "adm-tok", "", map[string]any{"edge": "branch", "listener": "ssl", "endpoint": "vpn.example"}})
+	ok(edgeCall{"PUT", "/api/v1/clients/kiosk/vpn", "adm-tok", "", map[string]any{"edge": "branch", "listener": "sstp", "endpoint": "vpn.example:4443"}})
+	ok(edgeCall{"PUT", "/api/v1/clients/server/vpn", "adm-tok", "", map[string]any{"edge": "branch", "listener": "ovpn", "endpoint": "vpn.example"}})
+
+	// AnyConnect: a secret, sent once, kept as a verifier.
+	v := manifest(laptop, clientproto.Report{})
+	if v == nil || v.Protocol != "anyconnect" || v.Secret == "" || v.SecretOption != "password" || v.Options["user"] != "laptop@client" ||
+		v.Options["server"] != "vpn.example" || v.Options["port"] != "8443" || v.Files["ca"] != cert {
+		t.Fatalf("laptop's profile: %+v", v)
+	}
+	secret := v.Secret
+	users := listener(bundle(), "ssl").Files["users-file"]
+	line := ""
+	for _, l := range strings.Split(users, "\n") {
+		if strings.HasPrefix(l, "laptop@client:") {
+			line = l
+		}
+	}
+	if line == "" || bcrypt.CompareHashAndPassword([]byte(strings.TrimPrefix(line, "laptop@client:")), []byte(secret)) != nil || strings.Contains(users, secret) {
+		t.Fatalf("the ssl listener's users: %q", users)
+	}
+	if l := listener(bundle(), "ssl"); l.Options["user"] != "carol" {
+		t.Errorf("the listener's own user went: %+v", l.Options)
+	}
+	before := bundle().Version
+	if v := manifest(laptop, clientproto.Report{VPNSecretSum: clientproto.SecretSum(secret)}); v == nil || v.Secret != "" {
+		t.Fatalf("sent the secret again: %+v", v)
+	}
+	if bundle().Version != before {
+		t.Error("re-signed the edge with nothing changed")
+	}
+	if v := manifest(laptop, clientproto.Report{}); v == nil || v.Secret == "" || v.Secret == secret {
+		t.Fatalf("a client that lost its secret: %+v", v)
+	}
+	if strings.Contains(listener(bundle(), "ssl").Files["users-file"], line) {
+		t.Error("the old secret still works after it was replaced")
+	}
+
+	// SSTP: the edge needs the secret itself; it's sent again as it is.
+	v = manifest(kiosk, clientproto.Report{})
+	if v == nil || v.Secret == "" || v.Options["port"] != "4443" || !strings.Contains(listener(bundle(), "sstp").Files["users-file"], "kiosk@client:"+v.Secret+"\n") {
+		t.Fatalf("kiosk: %+v, users %q", v, listener(bundle(), "sstp").Files["users-file"])
+	}
+	if again := manifest(kiosk, clientproto.Report{}); again.Secret != v.Secret {
+		t.Error("an SSTP secret was replaced, not sent again")
+	}
+
+	// OpenVPN: nothing until the client sends a request, then a certificate
+	// for its key, naming it, from the CA the listener now trusts.
+	if v := manifest(server, clientproto.Report{}); v != nil {
+		t.Fatalf("a profile with no certificate: %+v", v)
+	}
+	csr, _ := testCSR(t)
+	v = manifest(server, clientproto.Report{VPNCSR: csr})
+	if v == nil || v.Cert == "" || v.CertOption != "cert" || v.KeyOption != "key" || v.Files["tls-crypt"] != "STATIC-KEY" || v.Options["cipher"] != "AES-256-GCM" || v.Options["remote"] != "vpn.example" {
+		t.Fatalf("server's profile: %+v", v)
+	}
+	b, _ := pem.Decode([]byte(v.Cert))
+	leaf, _ := x509.ParseCertificate(b.Bytes)
+	trust := listener(bundle(), "ovpn").Files["ca"]
+	if !strings.HasPrefix(trust, "OWN-CA\n") {
+		t.Fatalf("the listener's own CA went: %q", trust)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM([]byte(trust))
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Fatalf("the client's certificate doesn't chain to what the listener trusts: %v", err)
+	}
+	if leaf.Subject.CommonName != "server@client" || len(leaf.EmailAddresses) != 1 || leaf.EmailAddresses[0] != "server@client" || time.Until(leaf.NotAfter) > certLife {
+		t.Fatalf("the certificate: %v %v until %v", leaf.Subject, leaf.EmailAddresses, leaf.NotAfter)
+	}
+	if again := manifest(server, clientproto.Report{VPNCSR: csr}); again.Cert != v.Cert {
+		t.Error("a new certificate for the same key, well within its life")
+	}
+	csr2, _ := testCSR(t)
+	if again := manifest(server, clientproto.Report{VPNCSR: csr2}); again.Cert == v.Cert {
+		t.Error("a new key kept the old certificate")
+	}
+	if code, _ := (edgeCall{"POST", "/api/v1/client/manifest", server, "", clientproto.Report{Allowed: []string{"vpn"}, VPNCSR: "garbage"}}).do(t, u); code/100 == 2 {
+		t.Error("a request that isn't one")
+	}
+
+	// The profile a client writes from it.
+	files, sum, err := v.Profile("/state/vpn", "", "KEY")
+	if err != nil || sum == "" || !strings.Contains(string(files["/state/vpn/profiles/netgraph.json"]), `"cert": "/state/vpn/files/cert"`) || string(files["/state/vpn/files/key"]) != "KEY" {
+		t.Fatalf("profile: %v %v", files, err)
+	}
+
+	// Forgotten, it's gone from the edge.
+	ok(edgeCall{"DELETE", "/api/v1/clients/kiosk", "adm-tok", "", nil})
+	if strings.Contains(listener(bundle(), "sstp").Files["users-file"], "kiosk@client") {
+		t.Error("a forgotten client's secret is still at the edge")
+	}
+	// Disconnected, too.
+	ok(edgeCall{"DELETE", "/api/v1/clients/laptop/vpn", "adm-tok", "", nil})
+	if strings.Contains(listener(bundle(), "ssl").Files["users-file"], "laptop@client") {
+		t.Error("a disconnected client's verifier is still at the edge")
+	}
+	list := ok(edgeCall{"GET", "/api/v1/clients", "adm-tok", "", nil})
+	if strings.Contains(string(list), "$2") || strings.Contains(string(list), "CERTIFICATE") {
+		t.Errorf("the client list holds credentials: %s", list)
+	}
+}
+
+// A client's certificate request is bytes a client sent: bounded, and only
+// an ECDSA P-256 key whose signature checks comes out of it.
+func FuzzCSRKey(f *testing.F) {
+	csr, _ := testCSR(&testing.T{})
+	f.Add(csr)
+	f.Add("-----BEGIN CERTIFICATE REQUEST-----\nAAAA\n-----END CERTIFICATE REQUEST-----\n")
+	f.Fuzz(func(t *testing.T, s string) {
+		k, sum, err := csrKey(s)
+		if err == nil && (k == nil || len(sum) != 64) {
+			t.Fatalf("a key with no digest: %v %q", k, sum)
+		}
+	})
+}

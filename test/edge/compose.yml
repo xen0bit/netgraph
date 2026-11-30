@@ -125,6 +125,23 @@ services:
       public: { ipv4_address: 198.18.1.51 }
     depends_on: [edge, web]
 
+  # veepin, as a netgraph-client's vpn role runs it: the test asks the server
+  # for each managed client's profile, as the client would, and connects with
+  # it here (managed_test.go).
+  managed:
+    build: { context: ../.., dockerfile: vpn/Dockerfile }
+    image: veepin:edgelab
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    sysctls:
+      net.ipv4.conf.all.rp_filter: "0"
+    # A default route, as a machine has: veepin routes the edge's address
+    # around the tunnel by it. The network is internal; nothing leaves.
+    command: ["sh", "-c", "ip route add default via 198.18.1.1; exec sleep infinity"]
+    networks:
+      public: { ipv4_address: 198.18.1.60 }
+    depends_on: [edge, web]
+
   # openconnect, as each commercial protocol's client.
   anyconnect-client:
     image: interop-openconnect

@@ -192,6 +192,21 @@ computes its response from the password itself, so SSTP, L2TP and IKEv2's EAP
 can't take users from the server; the server refuses `users_from` on them.
 Their listeners keep their own users.
 
+### Managed clients
+
+`"managed_clients": true` on a listener lets [netgraph-clients](clients.md#the-vpn-role)
+connect through it as well as its own users. Each client gets a credential
+the server makes for it:
+- a verifier added to the users file;
+- a secret the edge holds, for SSTP, L2TP and SoftEther;
+- a certificate, for IKEv2 and OpenVPN. The listener then trusts the server's
+  VPN CA (added to `client-ca` or `ca`) next to its own. IKEv2 and OpenVPN
+  listeners need a `cert` and `key` of their own for this.
+
+Each client is the user `<name>@client`, a name no VPN user may take. The server
+refuses `managed_clients` on a protocol that can't tell one machine from
+another.
+
 ## WireGuard profiles
 
 The server can make a WireGuard peer for a person's device. Use **Peers** on

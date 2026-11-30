@@ -120,6 +120,10 @@ func (s *Server) putEdgeConfig(w http.ResponseWriter, r *http.Request) {
 		body.Listeners = []draftListener{}
 	}
 	raw, _ := json.Marshal(body)
+	if err := s.ensureVPNCA(r.Context(), raw); err != nil {
+		s.fail(w, err)
+		return
+	}
 	v, err := s.cfg.Store.SetEdgeConfig(r.Context(), name, raw, s.signer(r.Context(), name, true))
 	var bad badRequest
 	switch {

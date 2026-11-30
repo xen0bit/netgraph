@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -91,16 +92,23 @@ func TestEdgeLab(t *testing.T) {
 	compose(t, "build")
 	t.Cleanup(func() {
 		if t.Failed() {
-			for _, svc := range []string{"edge", "wg-client", "ikev2-client", "anyconnect-client", "gp-client", "fortinet-client", "openvpn-client", "sstp-client", "pulse-client", "server"} {
+			for _, svc := range []string{"edge", "managed", "wg-client", "ikev2-client", "anyconnect-client", "gp-client", "fortinet-client", "openvpn-client", "sstp-client", "pulse-client", "server"} {
 				out, _ := composeErr("logs", "--tail", "40", svc)
 				t.Logf("--- %s\n%s", svc, out)
 			}
 		}
-		compose(t, "down", "-v", "--remove-orphans")
+		if os.Getenv("EDGELAB_KEEP") == "" {
+			compose(t, "down", "-v", "--remove-orphans")
+		}
 	})
 	compose(t, "up", "-d")
 	enrollAndConfigure(t)
 	confirmedClean(t)
+	// EDGELAB_MANAGED_ONLY=1 runs only the netgraph-clients, for working on them.
+	if os.Getenv("EDGELAB_MANAGED_ONLY") != "" {
+		managedClients(t)
+		return
+	}
 
 	// One real client per protocol, each with its own user and pool.
 	want := []struct {
@@ -192,4 +200,9 @@ func TestEdgeLab(t *testing.T) {
 			t.Errorf("%s closed with reason %q, want %s", name, s.Reason, want)
 		}
 	}
+
+	// netgraph-clients, through the same listeners.
+	compose(t, "up", "-d", "--no-deps", "edge")
+	confirmedClean(t)
+	managedClients(t)
 }

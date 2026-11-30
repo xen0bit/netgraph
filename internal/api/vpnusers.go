@@ -60,6 +60,10 @@ func (s *Server) listVPNUsers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) putVPNUser(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("id")
+	if strings.HasSuffix(name, managedSuffix) {
+		httpError(w, http.StatusBadRequest, fmt.Errorf("%q: names ending %s are netgraph-clients' own", name, managedSuffix))
+		return
+	}
 	if !vpnUserRE.MatchString(name) || s.noEdgeKey(w) {
 		if !vpnUserRE.MatchString(name) {
 			httpError(w, http.StatusBadRequest, fmt.Errorf("%q: letters, digits and . _ @ + -, at most 64", name))
@@ -158,6 +162,9 @@ func (s *Server) resignUserEdges(ctx context.Context) ([]string, error) {
 type draftListener struct {
 	edgeconf.Listener
 	UsersFrom []string `json:"users_from,omitempty"`
+	// ManagedClients lets netgraph-clients' vpn roles connect through this
+	// listener, each with a credential the server makes for it (clientvpn.go).
+	ManagedClients bool `json:"managed_clients,omitempty"`
 }
 
 type edgeDraft struct {
@@ -200,7 +207,16 @@ func (s *Server) signer(ctx context.Context, edge string, strict bool) func(uint
 		if err != nil {
 			return nil, err
 		}
-		b, err := expand(edge, d, creds, peers, strict)
+		// Signing runs inside the edge's write: it only reads. The CA was
+		// made before (ensureVPNCA), when a listener first needed it.
+		mc := managedSigning{}
+		if mc.caCert, err = s.cfg.Store.VPNCACert(ctx); err != nil {
+			return nil, err
+		}
+		if mc.creds, err = s.cfg.Store.ClientVPNCreds(ctx, edge); err != nil {
+			return nil, err
+		}
+		b, err := expand(edge, d, creds, peers, mc, strict)
 		if err != nil {
 			return nil, badRequest{err}
 		}
@@ -213,6 +229,13 @@ func (s *Server) signer(ctx context.Context, edge string, strict bool) func(uint
 	}
 }
 
+// managedSigning is what a bundle's managed listeners add: their clients'
+// credentials, and the CA their certificates chain to.
+type managedSigning struct {
+	creds  []store.ClientVPNCred
+	caCert string
+}
+
 // badRequest marks an error that is the request's fault.
 type badRequest struct{ error }
 
@@ -222,7 +245,7 @@ func (e badRequest) Unwrap() error { return e.error }
 // users file of verifiers, and group:NAME in an access rule becomes the
 // group's enabled members. A rule left naming nobody matches nothing either
 // way, allow or deny, so it is dropped.
-func expand(edge string, d edgeDraft, creds []store.VPNCredential, peers []store.WGPeer, strict bool) (edgeconf.Bundle, error) {
+func expand(edge string, d edgeDraft, creds []store.VPNCredential, peers []store.WGPeer, mc managedSigning, strict bool) (edgeconf.Bundle, error) {
 	users := map[string]store.VPNCredential{}
 	groups := map[string][]string{}
 	known := map[string]bool{}
@@ -297,6 +320,11 @@ func expand(edge string, d edgeDraft, creds []store.VPNCredential, peers []store
 				l.Files = map[string]string{}
 			}
 			l.Files["users-file"] = file.String()
+		}
+		if dl.ManagedClients {
+			if err := expandManaged(&l, mc.creds, mc.caCert); err != nil {
+				return b, fmt.Errorf("listener %q: %w", l.Name, err)
+			}
 		}
 		if l.Access != nil {
 			acc := edgeconf.Access{Default: l.Access.Default}

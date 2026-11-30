@@ -1,0 +1,142 @@
+//go:build edgelab
+
+package edge
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xen0bit/netgraph/internal/clientproto"
+)
+
+// clientCall is a netgraph-client's own call, with its credential.
+func clientCall(cred, path string, body any) ([]byte, error) {
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", api+path, bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+cred)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var out bytes.Buffer
+	_, _ = out.ReadFrom(resp.Body)
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("%s: %s: %s", path, resp.Status, out.String())
+	}
+	return out.Bytes(), nil
+}
+
+// managedClients connects a netgraph-client's vpn role through each listener
+// that takes managed clients, one at a time, with real veepin: the server
+// makes each machine its credential (a secret kept as a verifier for the SSL
+// VPNs, one the edge holds for SSTP, a certificate for its own key for
+// OpenVPN), the client's profile is what clientproto makes of the server's
+// answer, and each reaches the inside network and shows at the server as
+// "<name>@client". If this fails, the server hands a machine a profile that
+// doesn't connect, or a session that isn't the machine's.
+func managedClients(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	kd, _ := x509.MarshalPKCS8PrivateKey(key)
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kd}))
+	der, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "netgraph-client"}}, key)
+	csr := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
+
+	for _, tc := range []struct{ listener, protocol, auth string }{
+		{"ssl", "anyconnect", "password"},
+		{"gp", "gp", "password"},
+		{"forti", "fortinet", "password"},
+		{"pulse", "pulse", "password"},
+		{"sstp", "sstp", "password"},
+		{"ovpn", "openvpn", "certificate"},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			name := "m-" + tc.listener
+			b, err := adminCall("POST", "/api/v1/clients/"+name+"/enrollment", map[string]any{"roles": []string{"vpn"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var iss struct{ Token string }
+			_ = json.Unmarshal(b, &iss)
+			b, err = clientCall("", "/api/v1/client/enroll", map[string]string{"client": name, "token": iss.Token})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var c struct{ Credential string }
+			_ = json.Unmarshal(b, &c)
+			if _, err := adminCall("PUT", "/api/v1/clients/"+name+"/vpn", map[string]any{
+				"edge": "edge-lab", "listener": tc.listener, "endpoint": "198.18.1.10", "routes": []string{"10.78.0.0/24"}}); err != nil {
+				t.Fatal(err)
+			}
+			b, err = clientCall(c.Credential, "/api/v1/client/manifest", clientproto.Report{Allowed: []string{"vpn"}, VPNCSR: csr})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m clientproto.Manifest
+			_ = json.Unmarshal(b, &m)
+			if m.VPN == nil {
+				t.Fatalf("no VPN in the manifest: %s", b)
+			}
+			dir := "/run/" + name
+			files, _, err := m.VPN.Profile(dir, m.VPN.Secret, keyPEM)
+			if err != nil {
+				t.Fatal(err)
+			}
+			compose(t, "exec", "-T", "managed", "mkdir", "-p", dir+"/files", dir+"/profiles")
+			for path, content := range files {
+				writeInto(t, "managed", path, string(content))
+			}
+			// The edge takes the new credential in a new version first.
+			confirmedClean(t)
+			args := "-full-tunnel=false"
+			for _, r := range m.VPN.Routes {
+				args += " -route " + r
+			}
+			compose(t, "exec", "-d", "managed", "sh", "-c",
+				"VEEPIN_PROFILE_DIR="+filepath.Join(dir, "profiles")+" veepin connect "+clientproto.ProfileName+" "+args+" >/tmp/"+name+".log 2>&1")
+			defer func() {
+				if t.Failed() {
+					out, _ := composeErr("exec", "-T", "managed", "cat", "/tmp/"+name+".log")
+					t.Logf("veepin:\n%s", out)
+				}
+				_, _ = composeErr("exec", "-T", "managed", "pkill", "-INT", "veepin")
+				waitFor(t, "veepin to stop", 30*time.Second, func() bool {
+					_, err := composeErr("exec", "-T", "managed", "pgrep", "veepin")
+					return err != nil
+				})
+			}()
+			waitFor(t, name+" to reach the inside network", time.Minute, func() bool {
+				_, err := composeErr("exec", "-T", "managed", "ping", "-c1", "-W1", "10.78.0.30")
+				return err == nil
+			})
+			waitFor(t, name+"'s session at the server", time.Minute, func() bool {
+				all, err := sessions()
+				if err != nil {
+					return false
+				}
+				for _, s := range all {
+					if s.Listener == tc.listener && s.User == name+"@client" && s.End == nil {
+						if s.Protocol != tc.protocol || s.Auth != tc.auth || !strings.HasPrefix(s.Outer, "198.18.1.60:") {
+							t.Errorf("%s's session: %+v", name, s)
+						}
+						return true
+					}
+				}
+				return false
+			})
+		})
+	}
+}

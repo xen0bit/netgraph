@@ -56,6 +56,8 @@ var tableErasure = map[string]string{
 	"vpn_users":         "configuration a person wrote: forget and purge leave it. bcrypt verifiers only, never a password",
 	"vpn_user_groups":   "configuration: follows its user",
 	"wg_peers":          "configuration a person made: forget and purge leave it. Public keys and preshared keys; never a peer's private key",
+	"vpn_ca":            "configuration: forget and purge leave it. The server's VPN CA, which signs managed clients' certificates; never archived",
+	"client_vpn_creds":  "configuration: forget and purge leave it; forgetting the client deletes its row. A machine's VPN credential: a verifier, or a random secret made for it",
 }
 
 func TestEveryTableHasAnErasureDecision(t *testing.T) {

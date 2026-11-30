@@ -124,10 +124,7 @@ func (s *Server) deleteClient(w http.ResponseWriter, r *http.Request) {
 	}
 	// Its VPN peer goes with it: the key it holds stops working at the edge.
 	if c, err := s.cfg.Store.Client(r.Context(), name); err == nil && c.VPN != nil {
-		_ = s.cfg.Store.DeleteWGPeer(r.Context(), c.VPN.Edge, c.VPN.PeerID)
-		if s.cfg.EdgeKey != nil {
-			_, _ = s.cfg.Store.SetEdgeConfig(r.Context(), c.VPN.Edge, nil, s.signer(r.Context(), c.VPN.Edge, false))
-		}
+		s.dropClientVPN(r.Context(), name, c.VPN)
 	}
 	if err := s.cfg.Store.DeleteClient(r.Context(), name); err != nil {
 		s.fail(w, err)
@@ -270,7 +267,7 @@ func (s *Server) clientManifest(w http.ResponseWriter, r *http.Request) {
 		out.EdgeKey = edgeconf.PublicKeyText(s.cfg.EdgeKey)
 	}
 	if slices.Contains(roles, store.RoleVPN) {
-		v, err := s.clientVPN(r.Context(), name, rep.VPNKey)
+		v, err := s.clientVPN(r.Context(), name, rep)
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -338,23 +335,62 @@ func (s *Server) distStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // clientVPN is what a client's vpn role connects with: the peer a person
-// made for it, if it's still for the key the client holds.
-func (s *Server) clientVPN(ctx context.Context, name, key string) (*clientproto.VPN, error) {
+// made for it, if it's still for the key the client holds, or the profile
+// for a managed listener, with the credential the client needs.
+func (s *Server) clientVPN(ctx context.Context, name string, rep clientproto.Report) (*clientproto.VPN, error) {
 	c, err := s.cfg.Store.Client(ctx, name)
 	if err != nil || c.VPN == nil {
 		return nil, err
+	}
+	if c.VPN.Protocol != "" && c.VPN.Protocol != "wireguard" {
+		cred, err := s.cfg.Store.ClientVPNCredFor(ctx, name)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		before := cred.SecretSum
+		v, cred, changed, err := s.managedVPN(ctx, c, cred, rep)
+		if err != nil || !changed {
+			return v, err
+		}
+		if err := s.cfg.Store.PutClientVPNCred(ctx, keep(cred)); err != nil {
+			return nil, err
+		}
+		if cred.SecretSum != before && s.cfg.EdgeKey != nil {
+			// A new secret: the edge learns it before the client uses it.
+			if _, err := s.cfg.Store.SetEdgeConfig(ctx, c.VPN.Edge, nil, s.signer(ctx, c.VPN.Edge, false)); err != nil {
+				return nil, err
+			}
+		}
+		return v, nil
 	}
 	peers, err := s.cfg.Store.WGPeers(ctx, c.VPN.Edge)
 	if err != nil {
 		return nil, err
 	}
 	for _, p := range peers {
-		if p.ID == c.VPN.PeerID && p.PublicKey == key {
+		if p.ID == c.VPN.PeerID && p.PublicKey == rep.VPNKey {
 			return &clientproto.VPN{Edge: c.VPN.Edge, Listener: c.VPN.Listener, Endpoint: c.VPN.Endpoint, ServerKey: c.VPN.ServerKey,
 				Address: p.Address, Routes: c.VPN.Routes, DNS: c.VPN.DNS, PresharedB: p.PSK}, nil
 		}
 	}
 	return nil, nil
+}
+
+// dropClientVPN removes what a client's connection made at its edge, its
+// peer or its credential, and re-signs the edge without it.
+func (s *Server) dropClientVPN(ctx context.Context, name string, v *store.ClientVPN) {
+	if v == nil {
+		return
+	}
+	if v.PeerID != 0 {
+		_ = s.cfg.Store.DeleteWGPeer(ctx, v.Edge, v.PeerID)
+	}
+	_ = s.cfg.Store.DeleteClientVPNCred(ctx, name)
+	if s.cfg.EdgeKey != nil {
+		_, _ = s.cfg.Store.SetEdgeConfig(ctx, v.Edge, nil, s.signer(ctx, v.Edge, false))
+	}
 }
 
 // setClientVPN connects a client's vpn role through an edge's WireGuard
@@ -381,16 +417,25 @@ func (s *Server) setClientVPN(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, fmt.Errorf("%s doesn't have the vpn role", name))
 		return
 	}
-	if c.VPNKey == "" {
-		httpError(w, http.StatusConflict, fmt.Errorf("%s hasn't reported a WireGuard key yet: run it with -roles including vpn", name))
-		return
-	}
 	if !edgeconf.ValidEdgeName(body.Edge) {
 		httpError(w, http.StatusBadRequest, errors.New("an edge is required"))
 		return
 	}
+	l, err := s.draftListenerOf(r.Context(), body.Edge, body.Listener)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err)
+		return
+	}
+	if l.Protocol != "wireguard" {
+		s.setManagedClientVPN(w, r, c, body.Edge, l, body.wgPeerReq)
+		return
+	}
+	if c.VPNKey == "" {
+		httpError(w, http.StatusConflict, fmt.Errorf("%s hasn't reported a WireGuard key yet: run it with -roles including vpn", name))
+		return
+	}
 	if c.VPN != nil {
-		_ = s.cfg.Store.DeleteWGPeer(r.Context(), c.VPN.Edge, c.VPN.PeerID)
+		s.dropClientVPN(r.Context(), name, c.VPN)
 	}
 	body.Name = name
 	m, err := s.makeWGPeer(r.Context(), body.Edge, body.wgPeerReq, c.VPNKey)
@@ -417,15 +462,10 @@ func (s *Server) clearClientVPN(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	if c.VPN != nil {
-		_ = s.cfg.Store.DeleteWGPeer(r.Context(), c.VPN.Edge, c.VPN.PeerID)
-		if s.cfg.EdgeKey != nil {
-			_, _ = s.cfg.Store.SetEdgeConfig(r.Context(), c.VPN.Edge, nil, s.signer(r.Context(), c.VPN.Edge, false))
-		}
-	}
 	if err := s.cfg.Store.SetClientVPN(r.Context(), name, nil); err != nil {
 		s.fail(w, err)
 		return
 	}
+	s.dropClientVPN(r.Context(), name, c.VPN)
 	w.WriteHeader(http.StatusNoContent)
 }
