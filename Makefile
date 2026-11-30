@@ -177,6 +177,11 @@ test:
 edge.lab:
 	cd test/edge && $(GO) test -tags edgelab -count=1 -v -timeout 15m .
 
+## onboard.lab: the onboarding URL's installer, piped to sh on Debian, Alpine and OpenWrt (Docker)
+.PHONY: onboard.lab
+onboard.lab:
+	cd test/onboard && $(GO) test -tags onboardlab -count=1 -v -timeout 15m .
+
 ## vpn.interop: vpn/'s protocol cells against real peers, in Docker (slow; VPN_RUN=regexp)
 VPN_RUN ?= .
 .PHONY: vpn.interop
@@ -209,6 +214,7 @@ lint:
 	$(GO) vet -tags browser ./test/browser/...
 	$(GO) vet -tags interop ./vpn/tests/interop/...
 	$(GO) vet -tags edgelab ./test/edge/...
+	$(GO) vet -tags onboardlab ./test/onboard/...
 	$(GOLANGCI_LINT) run
 
 ## vulncheck: run govulncheck

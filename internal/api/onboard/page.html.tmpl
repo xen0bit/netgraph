@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Add {{.Client}} to netgraph</title>
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1d2430; background: #fafbfc; }
+h1 { font-size: 1.4rem; margin-bottom: .2rem; }
+h2 { font-size: 1.05rem; margin-top: 1.8rem; }
+pre { background: #fff; border: 1px solid #d8dde4; border-radius: 6px; padding: .7rem .9rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+.muted { color: #5b6573; }
+@media (prefers-color-scheme: dark) { body { background: #14181f; color: #dde3ea; } pre { background: #1c222b; border-color: #2c3440; } .muted { color: #97a2b0; } }
+</style>
+</head>
+<body>
+<h1>Add <code>{{.Client}}</code> to netgraph</h1>
+<p class="muted">Roles: {{if .Roles}}{{.RolesCSV}}{{else}}none yet{{end}}. This link works once{{if not .Expires.IsZero}}, until {{.Expires.UTC.Format "2006-01-02 15:04 UTC"}}{{end}}.{{if not .Release}} <strong>The server holds no release yet</strong> (netgraph dist fetch), so there's nothing to install from it.{{end}}</p>
+
+<h2>Linux or macOS</h2>
+<pre>curl -fsSL {{.Server}}/e/{{.Token}} | sudo sh</pre>
+<p class="muted">The script is a fixed template from the server, with this machine's values filled in. To read it first: <code>curl -fsSL {{.Server}}/e/{{.Token}}/install.sh -o install.sh</code>, then <code>sudo sh install.sh</code>. It installs a systemd, OpenRC, OpenWrt (procd) or launchd service.</p>
+
+<h2>Windows, from an elevated PowerShell</h2>
+<pre>irm {{.Server}}/e/{{.Token}}/install.ps1 | iex</pre>
+
+<h2>Docker</h2>
+<pre>docker run -d --name netgraph-client --restart unless-stopped --network host --pid host \
+  --cap-drop ALL --cap-add NET_RAW --cap-add NET_ADMIN --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH \
+  --device /dev/net/tun -v netgraph-client:/var/lib/netgraph-client \
+  -e NETGRAPH_SERVER={{.Server}} -e NETGRAPH_ENROLL_TOKEN={{.Token}} \
+  -e NETGRAPH_CLIENT_NAME={{.Client}} -e NETGRAPH_CLIENT_ROLES={{.RolesCSV}} \
+  ghcr.io/xen0bit/netgraph-client</pre>
+
+<h2>By hand</h2>
+<pre>netgraph-client enroll {{.Server}}/e/{{.Token}}
+netgraph-client run -roles {{.RolesCSV}}</pre>
+<p class="muted">With netgraph-client from the release, or from its deb, rpm or apk package.</p>
+</body>
+</html>

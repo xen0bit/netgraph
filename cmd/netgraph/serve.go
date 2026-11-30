@@ -45,6 +45,7 @@ func runServe(args []string) error {
 	operatorTokenFile := fs.String("operator-token-file", "", "file holding the token for changing things: labels, notes, findings. With this set, the read token only reads; default $NETGRAPH_OPERATOR_TOKEN")
 	adminTokenFile := fs.String("admin-token-file", "", "file holding the token for the audit log and test notifications; default $NETGRAPH_ADMIN_TOKEN")
 	agentTokenFile := fs.String("agent-token-file", etcCredential("agent.token"), "file holding the optional host agents' token (default $NETGRAPH_AGENT_TOKEN; under the systemd unit, /etc/netgraph/agent.token; none: agents off)")
+	publicURL := fs.String("public-url", envOr("NETGRAPH_PUBLIC_URL", ""), "the server's URL as clients reach it (https://netgraph.example:8443), for the installers onboarding URLs serve; by default each request's own; $NETGRAPH_PUBLIC_URL")
 	trustedProxy := fs.String("trusted-proxy", "", "comma-separated addresses or CIDRs of a reverse proxy to trust to say who someone is")
 	proxyHeader := fs.String("proxy-user-header", "Remote-User", "the header a -trusted-proxy names the user in")
 	proxyRoles := fs.String("proxy-roles-file", "", `with -trusted-proxy, lines of "user role" (viewer, operator or admin); "* role" sets the default, otherwise viewer`)
@@ -320,7 +321,7 @@ func runServe(args []string) error {
 	}
 	defer st.Close()
 
-	cfg := api.Config{Store: st, IngestToken: ingestTok, ReadToken: readTok, OperatorToken: operatorTok, AdminToken: adminTok, AgentToken: agentTok, EdgeKey: edgeKey, Proxy: proxy, Dist: distStore(*distDir), WiFi: wifiKeys, Web: web.FS, Logger: log}
+	cfg := api.Config{Store: st, IngestToken: ingestTok, ReadToken: readTok, OperatorToken: operatorTok, AdminToken: adminTok, AgentToken: agentTok, EdgeKey: edgeKey, Proxy: proxy, PublicURL: *publicURL, Dist: distStore(*distDir), WiFi: wifiKeys, Web: web.FS, Logger: log}
 	if notifier != nil { // not a nil pointer in an interface
 		cfg.Notify = notifier
 	}

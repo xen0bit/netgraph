@@ -55,12 +55,46 @@ What the server sends otherwise is data: which roles, which release, and for
    GitHub release has them), checked the same way.
 
 2. Under **Fleet → Clients**, an admin adds the machine with its roles. The page
-   shows a one-time token, good for a day, and the two commands to run.
+   shows a one-time **onboarding link**, good for a day, and the commands to use it.
 
-3. On the machine, with `netgraph-client` from the release or its package:
+3. On the machine, one command:
 
    ```sh
-   netgraph-client enroll -server https://netgraph.example:8443 -name living-room-router -token …
+   curl -fsSL https://netgraph.example:8443/e/<token> | sudo sh       # Linux, macOS
+   irm https://netgraph.example:8443/e/<token>/install.ps1 | iex      # Windows, elevated
+   ```
+
+   Opened in a browser, the link is a page with these commands and a `docker run`
+   line. The installer does these steps:
+   - finds the `netgraph-client` archive for the machine's platform, including
+     ARM variants and MIPS byte order, in the release the server offers;
+   - checks it against the SHA-256 in that release's signed manifest;
+   - enrolls the machine under the name it was added as;
+   - writes `/etc/netgraph/client.conf`, with the ticked roles as the machine's
+     `-roles`;
+   - installs and starts a service: systemd, OpenRC, OpenWrt's procd, launchd,
+     or a Windows service.
+
+   The binary goes where the client can update itself
+   (`/var/lib/netgraph-client/bin`, `/usr/lib/netgraph-client` on OpenWrt,
+   `/usr/local/libexec/netgraph-client`, `%ProgramData%\netgraph-client\bin`).
+   Set `NETGRAPH_CLIENT_ROLES` to allow fewer roles than were ticked, and
+   `NETGRAPH_CA_FILE` for a server with a private CA (`sudo env NAME=value sh`
+   passes them through sudo).
+
+   **What you're trusting.** The installer is the one thing a machine runs
+   that the release key didn't sign: the server writes it. It's a fixed
+   template built into `netgraph`, filled only with checked values (the
+   server's URL, the token, the name, the roles), and nothing configurable
+   changes it. Read it first with `curl -fsSL …/e/<token>/install.sh -o
+   install.sh`. The archive's SHA-256 comes from the same server, so it guards
+   against a broken download, not against the server. From its first run on,
+   the client takes only what the release key signed. If you'd rather not run
+   anything the server wrote, use the package or the release's archive, and
+   the link:
+
+   ```sh
+   netgraph-client enroll https://netgraph.example:8443/e/<token>
    netgraph-client run -roles sensor -sensor-flags "-iface br-lan"
    ```
 
@@ -69,7 +103,13 @@ What the server sends otherwise is data: which roles, which release, and for
    be a service: the deb, rpm and apk packages install one
    (`netgraph-client.service`), which reads `/etc/netgraph/client.conf`:
    `NETGRAPH_CLIENT_ROLES=sensor` and `NETGRAPH_CLIENT_SENSOR_FLAGS=-iface
-   br-lan`, the environment's names for `-roles` and `-sensor-flags`.
+   br-lan`, the environment's names for `-roles` and `-sensor-flags`. The
+   older form, `enroll -server URL -name NAME -token TOKEN`, still works.
+
+   Behind a reverse proxy that terminates TLS, give `serve -public-url
+   https://netgraph.example` (or trust the proxy with `-trusted-proxy`, whose
+   `X-Forwarded-Proto` then counts) so the link and its installers name the
+   server by the URL clients reach.
 
 ### In a container
 

@@ -287,3 +287,39 @@ func TestRunEnrollsFromItsEnvironment(t *testing.T) {
 		t.Fatalf("enrolled again: %v", err)
 	}
 }
+
+// `netgraph-client enroll <url>` takes the server, the token and the name the
+// machine was added under from its onboarding URL.
+func TestEnrollFromAnOnboardingURL(t *testing.T) {
+	work := t.TempDir()
+	st, err := store.Open(filepath.Join(work, "ng.db"), store.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := httptest.NewServer(api.New(api.Config{Store: st, IngestToken: "ingest", ReadToken: "read", AdminToken: "admin"}))
+	defer srv.Close()
+	tok := "onboarding-url-token-0123456789"
+	if err := st.IssueClientEnrollment(context.Background(), "kiosk", []string{"agent"}, sha256Sum(tok)); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(work, "state")
+	if err := runEnroll([]string{srv.URL + "/e/" + tok, "-state-dir", dir}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadState(dir)
+	if err != nil || s.Name != "kiosk" || s.Server != srv.URL {
+		t.Fatalf("state %+v, %v", s, err)
+	}
+	if err := runEnroll([]string{srv.URL + "/e/" + tok, "-state-dir", filepath.Join(work, "again")}); err == nil {
+		t.Fatal("a spent onboarding URL enrolled again")
+	}
+	for _, bad := range []string{"ftp://x/e/t", "https://x/", "https://x/e/", "not a url"} {
+		if _, _, err := parseOnboardURL(bad); err == nil {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+	if b, tk, err := parseOnboardURL("https://proxy.example/netgraph/e/abc/"); err != nil || b != "https://proxy.example/netgraph" || tk != "abc" {
+		t.Errorf("under a prefix: %q %q %v", b, tk, err)
+	}
+}

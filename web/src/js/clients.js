@@ -61,16 +61,29 @@ export function clientsHTML(clients, dist, admin) {
     <p class="muted" id="client-said" role="status"></p>`;
 }
 
-// issuedHTML shows an enrollment token, once, with the commands to use it.
+// issuedHTML shows an enrollment, once: its one-time onboarding URL, and the
+// commands to use it. The values are put in with textContent (showClientToken).
 export function issuedHTML(r, origin, roleList) {
-  const enroll = `netgraph-client enroll -server ${origin} -name ${r.client} -token ${r.token}`;
-  const run = `netgraph-client run -roles ${roleList.join(",")}`;
-  return `<h3>Enroll ${esc(r.client)}</h3>
-    <p>Shown once, and good until ${esc(stamp(r.expires))}. On the machine, with <code>netgraph-client</code> from the <a href="https://github.com/xen0bit/netgraph/releases" target="_blank" rel="noopener">releases</a> (or its OS package):</p>
-    <pre class="mono" data-enroll-cmd></pre>
-    <div class="actions"><button type="button" data-copy="">Copy</button></div>
-    <p>Then run it as a service, allowing the roles you ticked. <code>-roles</code> is the machine's own limit: this server can ask for less, never more.</p>
-    <pre class="mono" data-run-cmd></pre>`;
+  return `<h3>Add ${esc(r.client)}</h3>
+    <p>Shown once, and good until ${esc(stamp(r.expires))}. Open this link on the machine for its installer, or run one of the commands below there. Either way it installs <code>netgraph-client</code> from the release this server offers, enrolls it, and runs it as a service with the roles you ticked.</p>
+    <pre class="mono" data-onboard-url></pre>
+    <div class="actions"><button type="button" data-copy="" data-copy-url>Copy link</button></div>
+    <p>Linux or macOS (systemd, OpenRC, OpenWrt or launchd):</p>
+    <pre class="mono" data-onboard-sh></pre>
+    <div class="actions"><button type="button" data-copy="" data-copy-sh>Copy</button></div>
+    <p>Windows, from an elevated PowerShell:</p>
+    <pre class="mono" data-onboard-ps></pre>
+    <details><summary>By hand, or with the OS package</summary>
+      <p>With <code>netgraph-client</code> from the <a href="https://github.com/xen0bit/netgraph/releases" target="_blank" rel="noopener">releases</a> or its package:</p>
+      <pre class="mono" data-enroll-cmd></pre>
+      <p>Then run it as a service. <code>-roles</code> is the machine's own limit: this server can ask for less, never more.</p>
+      <pre class="mono" data-run-cmd></pre>
+    </details>`;
+}
+
+// onboardURL is an issued enrollment's link: the server's, or this page's.
+export function onboardURL(r, origin) {
+  return r.url || `${origin}/e/${r.token}`;
 }
 
 // clientDetail is one client, in the details panel.

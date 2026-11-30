@@ -62,6 +62,11 @@ that are easy to break.
   and putting the previous one back if it doesn't. Each role reports with the
   client's own credential, under its own name only. Forgetting the client revokes it, and the
   client imports nothing of the server's or of `vpn/` (`cmd/netgraph-client/deps_test.go`).
+  **One exception, deliberately:** an onboarding link (`/e/<token>`, `internal/api/onboard.go`)
+  serves an installer the server wrote, piped to `sh` or `iex`. It stays a fixed template
+  embedded in the binary, filled only with values checked against a safe alphabet; nothing a
+  person configures may change it, and it serves no binary but the client archive the release
+  key signed (checked against the manifest's SHA-256). Everything after it is signed again.
 - **Wi-Fi keys are configured on the server; decryption happens on the
   sensor, in pure Go.** `netgraph serve -wifi-key-file` holds the
   passphrases, derives PMKs (`internal/wifi`), and serves only PMKs and WEP

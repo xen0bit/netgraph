@@ -91,7 +91,12 @@ func (s *Server) issueClientEnrollment(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"client": name, "token": tok, "expires": time.Now().Add(store.EnrollTTL).UnixMilli()})
+	out := map[string]any{"client": name, "token": tok, "expires": time.Now().Add(store.EnrollTTL).UnixMilli()}
+	// The one-time onboarding URL: the same token, as a link that installs.
+	if base, err := s.publicURL(r); err == nil {
+		out["url"] = base + "/e/" + tok
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) setClientRoles(w http.ResponseWriter, r *http.Request) {

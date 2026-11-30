@@ -18,7 +18,7 @@ import { Pulse } from "./pulse.js";
 import { processesSpec, programDetail } from "./processes.js";
 import { sessionsSpec, sessionDetail } from "./vpn.js";
 import { edgesHTML, issuedHTML, editorHTML, listenersText, usersHTML, peersHTML, madeHTML } from "./edges.js";
-import { clientsHTML, issuedHTML as clientIssuedHTML, clientDetail } from "./clients.js";
+import { clientsHTML, issuedHTML as clientIssuedHTML, onboardURL, clientDetail } from "./clients.js";
 import { blockedBy, settingsHTML as dnsSettingsHTML, homeCard as dnsHomeCard } from "./dns.js";
 
 const $ = (s) => document.querySelector(s);
@@ -1009,10 +1009,15 @@ function showClientToken(r, picked) {
   const box = $("#client-issued");
   if (!box) return;
   box.innerHTML = clientIssuedHTML(r, location.origin, picked);
-  const enroll = `netgraph-client enroll -server ${location.origin} -name ${r.client} -token ${r.token}`;
-  box.querySelector("[data-enroll-cmd]").textContent = enroll;
+  const url = onboardURL(r, location.origin);
+  const sh = `curl -fsSL ${url} | sudo sh`;
+  box.querySelector("[data-onboard-url]").textContent = url;
+  box.querySelector("[data-onboard-sh]").textContent = sh;
+  box.querySelector("[data-onboard-ps]").textContent = `irm ${url}/install.ps1 | iex`;
+  box.querySelector("[data-copy-url]").dataset.copy = url;
+  box.querySelector("[data-copy-sh]").dataset.copy = sh;
+  box.querySelector("[data-enroll-cmd]").textContent = `netgraph-client enroll ${url}`;
   box.querySelector("[data-run-cmd]").textContent = `netgraph-client run -roles ${picked.join(",")}`;
-  box.querySelector("[data-copy]").dataset.copy = enroll;
   box.hidden = false;
 }
 

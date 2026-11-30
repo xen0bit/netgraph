@@ -64,6 +64,7 @@ type supervisor struct {
 	exe          string
 	noSelfUpdate bool
 	restart      bool
+	restartErr   error // what putting a previous client back left to say
 }
 
 // testPoll, set by tests, replaces the server's poll interval.
@@ -113,7 +114,7 @@ func (s *supervisor) run(ctx context.Context) error {
 		}
 	}
 	if !s.noSelfUpdate && s.exe != "" && s.selfStart() {
-		return nil
+		return s.restartErr
 	}
 	s.log.Info("netgraph-client running", "server", s.state.Server, "name", s.state.Name, "allowed", strings.Join(s.allowed, ","), "version", buildinfo.Version)
 	poll := time.Duration(0)
@@ -157,7 +158,7 @@ func (s *supervisor) run(ctx context.Context) error {
 			if !settled && !answered && time.Since(started) >= settleTime {
 				settled = true
 				if !s.noSelfUpdate && s.selfUnsettled() {
-					return nil
+					return s.restartErr
 				}
 			}
 		}
