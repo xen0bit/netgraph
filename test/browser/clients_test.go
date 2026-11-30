@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -33,7 +35,8 @@ func TestClientsTab(t *testing.T) {
 		b.querySelector("[data-onboard-url]").textContent.startsWith("`+url+`/e/") &&
 		b.querySelector("[data-onboard-sh]").textContent === "curl -fsSL " + b.querySelector("[data-onboard-url]").textContent + " | sudo sh" &&
 		b.querySelector("[data-enroll-cmd]").textContent === "netgraph-client enroll " + b.querySelector("[data-onboard-url]").textContent &&
-		b.querySelector("[data-run-cmd]").textContent === "netgraph-client run -roles sensor,agent"; })()`)
+		b.querySelector("[data-run-cmd]").textContent === "netgraph-client run -roles sensor,agent" &&
+		b.querySelector("[data-onboard-qr] svg.qr path").getAttribute("d").length > 100; })()`)
 	s.waitFor("router-1 awaiting enrollment", `[...document.querySelectorAll("table.clients tr")].some((r) => r.textContent.includes("router-1") && r.textContent.includes("Awaiting enrollment"))`)
 
 	// The machine spends the token.
@@ -81,5 +84,43 @@ func TestClientsTab(t *testing.T) {
 		return !!box.querySelector("img"); })()`, &injected, awaitPromise))
 	if injected {
 		t.Error("a client's own words became markup")
+	}
+}
+
+// The onboarding link's QR code is the one another encoder makes: every
+// version it offers, each mask pattern, against python-qrcode's output in
+// testdata. Too long a link gets none.
+func TestQRCodeMatchesAnotherEncoder(t *testing.T) {
+	raw, err := os.ReadFile("testdata/qr_golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var golden struct {
+		Codes []struct {
+			Text    string   `json:"text"`
+			Mask    int      `json:"mask"`
+			Version int      `json:"version"`
+			Rows    []string `json:"rows"`
+		} `json:"codes"`
+	}
+	if err := json.Unmarshal(raw, &golden); err != nil {
+		t.Fatal(err)
+	}
+	s := open(t, window(), "")
+	for _, c := range golden.Codes {
+		arg, _ := json.Marshal(c.Text)
+		var rows []string
+		s.run(chromedp.Evaluate(`(async () => { const { qrMatrix } = await import("/js/qr.js");
+			return qrMatrix(`+string(arg)+`, `+strconv.Itoa(c.Mask)+`).map((r) => r.map((d) => d ? "1" : "0").join("")); })()`, &rows,
+			func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }))
+		if strings.Join(rows, "\n") != strings.Join(c.Rows, "\n") {
+			t.Errorf("%q, mask %d (version %d): got a %d-module code that differs from python-qrcode's", c.Text, c.Mask, c.Version, len(rows))
+		}
+	}
+	var none bool
+	s.run(chromedp.Evaluate(`(async () => { const { qrMatrix } = await import("/js/qr.js"); return qrMatrix("x".repeat(214)) === null && qrMatrix("x".repeat(213)) !== null; })()`, &none,
+		func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }))
+	if !none {
+		t.Error("214 bytes made a code, or 213 didn't")
 	}
 }

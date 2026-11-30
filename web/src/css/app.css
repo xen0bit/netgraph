@@ -179,6 +179,7 @@ tbody tr[data-i]:focus-visible, #quality-body table.mini tr[data-open]:focus-vis
 .inline-error { margin: 8px 16px; padding: 6px 10px; border-left: 3px solid var(--err); color: var(--err); font-size: 13px; }
 .inline-error button { margin-left: 6px; }
 td.mono, .mono { font-family: var(--mono); font-size: 12px; }
+.qr-box svg.qr { display: block; width: 176px; height: 176px; margin: 8px 0; image-rendering: pixelated; }
 td .sub { color: var(--fg-2); font-size: 12px; }
 .badge { display: inline-block; padding: 0 6px; border-radius: 10px; background: var(--bg-3); font-size: 11px; margin: 1px 2px 1px 0; }
 .badge.carried { background: #fef3c7; color: #78350f; }
