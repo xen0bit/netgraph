@@ -100,7 +100,7 @@ func (s *Store) walkFlowsHourly(ctx context.Context, f model.Filter, from, to in
 	}
 	defer conn.Close()
 	rows, err := conn.QueryContext(ctx, `SELECT client_device, client_ip, remote_ip, remote_port, proto, name, direction, max(app),
-		min(bucket), max(bucket), max(sum(flows), count(DISTINCT flow_key)), sum(bytes_out), sum(bytes_in), coalesce(max(remote_asn), 0), max(remote_cc)
+		min(bucket), max(bucket), `+rollupConns(hourOf(from), "")+`, sum(bytes_out), sum(bytes_in), coalesce(max(remote_asn), 0), max(remote_cc)
 		FROM traffic_hourly WHERE `+w.sql()+`
 		GROUP BY client_device, client_ip, remote_ip, remote_port, proto, name, direction ORDER BY sum(bytes_out) + sum(bytes_in) DESC LIMIT ? OFFSET ?`, append(w.args, limit(f, 1000, 100000), offset(f))...)
 	if err != nil {

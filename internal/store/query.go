@@ -403,6 +403,19 @@ func (s *Store) flowWhere(ctx context.Context, f model.Filter, w *where, cols fl
 	return nil
 }
 
+// rollupConns counts a rollup's connections, or only those cond matches:
+// the ones opened in the window, and those carried into its first hour. A
+// connection's row says it opened (flows = 1) in its first hour only.
+// Counting every distinct flow_key instead reads every row's key: twice as
+// slow over a month, for the same answer (to within a connection whose
+// first hour in the window was idle).
+func rollupConns(first int64, cond string) string {
+	if cond == "" {
+		return fmt.Sprintf("(sum(flows) + count(DISTINCT CASE WHEN bucket = %d AND flows = 0 THEN flow_key END))", first)
+	}
+	return fmt.Sprintf("(sum(CASE WHEN %[2]s THEN flows ELSE 0 END) + count(DISTINCT CASE WHEN bucket = %[1]d AND flows = 0 AND %[2]s THEN flow_key END))", first, cond)
+}
+
 // textCond matches a column exactly, case aside, or as a glob if the
 // pattern has one: a user named "al" isn't "alice".
 func textCond(col, p string) (string, any) {
@@ -718,7 +731,7 @@ func (s *Store) flowsHourly(ctx context.Context, f model.Filter, from, to int64)
 		return nil, err
 	}
 	rows, err := s.r.QueryContext(ctx, `SELECT client_device, client_ip, remote_ip, remote_port, proto, name, direction, max(app),
-		min(bucket), max(bucket), max(sum(flows), count(DISTINCT flow_key)), sum(bytes_out), sum(bytes_in), coalesce(max(remote_asn), 0), max(remote_cc)
+		min(bucket), max(bucket), `+rollupConns(hourOf(from), "")+`, sum(bytes_out), sum(bytes_in), coalesce(max(remote_asn), 0), max(remote_cc)
 		FROM traffic_hourly WHERE `+w.sql()+`
 		GROUP BY client_device, client_ip, remote_ip, remote_port, proto, name, direction ORDER BY sum(bytes_out) + sum(bytes_in) DESC LIMIT ? OFFSET ?`, append(w.args, limit(f, 1000, 100000), offset(f))...)
 	if err != nil {
@@ -829,7 +842,7 @@ func (s *Store) destinationsHourly(ctx context.Context, f model.Filter, from, to
 		return nil, err
 	}
 	rows, err := s.r.QueryContext(ctx, `SELECT coalesce(nullif(name, ''), remote_ip) AS k,
-		count(DISTINCT flow_key), count(DISTINCT client_device), sum(bytes_out), sum(bytes_in), min(bucket), max(bucket),
+		`+rollupConns(hourOf(from), "")+`, count(DISTINCT client_device), sum(bytes_out), sum(bytes_in), min(bucket), max(bucket),
 		coalesce(group_concat(DISTINCT remote_ip), ''), coalesce(group_concat(DISTINCT remote_port || ':' || proto), '')
 		FROM traffic_hourly WHERE `+w.sql()+` GROUP BY k
 		ORDER BY sum(bytes_out + bytes_in) DESC, k LIMIT ?`, append(w.args, limit(f, 1000, 100000))...)
@@ -1145,14 +1158,18 @@ func (s *Store) Devices(ctx context.Context, f model.Filter) ([]model.Device, er
 		if err := s.flowWhere(ctx, f, w, hourlyCols); err != nil {
 			return nil, err
 		}
-		err = scan(`SELECT client_device, min(bucket), max(bucket) + 3600000, max(sum(flows), count(DISTINCT flow_key)), count(DISTINCT remote_ip), sum(bytes_out), sum(bytes_in),
-			max(sum(CASE WHEN direction = 'in' THEN flows ELSE 0 END), count(DISTINCT CASE WHEN direction = 'in' THEN flow_key END))
+		remotes := "count(DISTINCT remote_ip)"
+		if ctx.Value(noRemotes{}) != nil {
+			remotes = "0"
+		}
+		err = scan(`SELECT client_device, min(bucket), max(bucket) + 3600000, `+rollupConns(hourOf(from), "")+`, `+remotes+`, sum(bytes_out), sum(bytes_in),
+			`+rollupConns(hourOf(from), "direction = 'in'")+`
 			FROM traffic_hourly WHERE `+w.sql()+` GROUP BY client_device`,
 			w.args, func(d *model.Device, _, _ int64, v []int64) {
 				d.Flows, d.Remotes, d.BytesOut, d.BytesIn, d.Inbound = int(v[0]), int(v[1]), uint64(v[2]), uint64(v[3]), int(v[4])
 			})
 		if err == nil {
-			err = s.serves(ctx, byID, `SELECT client_device, remote_port, proto, max(sum(flows), count(DISTINCT flow_key)) FROM traffic_hourly
+			err = s.serves(ctx, byID, `SELECT client_device, remote_port, proto, `+rollupConns(hourOf(from), "")+` FROM traffic_hourly
 				WHERE `+w.sql()+` AND direction = 'in' GROUP BY 1, 2, 3`, w.args)
 		}
 		for id := range byID {
@@ -1658,6 +1675,10 @@ func niceStep(d time.Duration) time.Duration {
 
 // --- graph ------------------------------------------------------------------
 
+// noRemotes, in a context, asks Devices to leave out each device's count of
+// remote addresses over hourly rollups.
+type noRemotes struct{}
+
 // Graph assembles the window's graph: devices, what they looked up, what
 // the names resolved to and whom they connected to.
 func (s *Store) Graph(ctx context.Context, f model.Filter, o model.GraphOptions) (*model.Graph, error) {
@@ -1666,9 +1687,19 @@ func (s *Store) Graph(ctx context.Context, f model.Filter, o model.GraphOptions)
 	var err error
 	di := f
 	di.Limit, di.Offset = 100000, 0
-	if in.Devices, err = s.Devices(ctx, di); err != nil {
-		return nil, err
+	// The devices and the connections are each a pass over the window: over
+	// a long one, each takes seconds, and neither needs the other.
+	type devs struct {
+		d   []model.Device
+		err error
 	}
+	devc := make(chan devs, 1) // buffered: a return before it's read leaves nothing waiting
+	go func() {
+		// The map draws no device's count of remote addresses: over hourly
+		// rollups, that's a third of what Devices costs.
+		d, err := s.Devices(context.WithValue(ctx, noRemotes{}, true), di)
+		devc <- devs{d, err}
+	}()
 	ff := f
 	const graphFlowCap = 20000
 	ff.Limit = graphFlowCap + 1 // one extra tells us the cap was reached
@@ -1689,6 +1720,11 @@ func (s *Store) Graph(ctx context.Context, f model.Filter, o model.GraphOptions)
 	} else if in.Flows, err = s.Flows(ctx, ff); err != nil {
 		return nil, err
 	}
+	d := <-devc
+	if d.err != nil {
+		return nil, d.err
+	}
+	in.Devices = d.d
 	if len(in.Flows) > graphFlowCap {
 		in.Flows = in.Flows[:graphFlowCap]
 		in.Truncated = true
@@ -2121,8 +2157,8 @@ func (s *Store) Summary(ctx context.Context, f model.Filter) (*model.Summary, er
 		if err := s.flowWhere(ctx, f, w, hourlyCols); err != nil {
 			return nil, err
 		}
-		if err := s.r.QueryRowContext(ctx, `SELECT coalesce(max(sum(flows), count(DISTINCT flow_key)), 0), count(DISTINCT remote_ip), coalesce(sum(bytes_out), 0), coalesce(sum(bytes_in), 0),
-			coalesce(max(sum(CASE WHEN direction = 'in' THEN flows ELSE 0 END), count(DISTINCT CASE WHEN direction = 'in' THEN flow_key END)), 0)
+		if err := s.r.QueryRowContext(ctx, `SELECT coalesce(`+rollupConns(hourOf(from), "")+`, 0), count(DISTINCT remote_ip), coalesce(sum(bytes_out), 0), coalesce(sum(bytes_in), 0),
+			coalesce(`+rollupConns(hourOf(from), "direction = 'in'")+`, 0)
 			FROM traffic_hourly WHERE `+w.sql(), w.args...).
 			Scan(&sum.Flows, &sum.RemoteIPs, &sum.BytesOut, &sum.BytesIn, &sum.Inbound); err != nil {
 			return nil, err
