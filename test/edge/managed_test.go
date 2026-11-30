@@ -61,16 +61,18 @@ func managedClients(t *testing.T) {
 	wgKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
 	wgPriv, wgPub := base64.StdEncoding.EncodeToString(wgKey.Bytes()), base64.StdEncoding.EncodeToString(wgKey.PublicKey().Bytes())
 
-	for _, tc := range []struct{ listener, protocol, auth string }{
-		{"ssl", "anyconnect", "password"},
-		{"gp", "gp", "password"},
-		{"forti", "fortinet", "password"},
-		{"pulse", "pulse", "password"},
-		{"sstp", "sstp", "password"},
-		{"ovpn", "openvpn", "certificate"},
-		{"awg", "amneziawg", "public-key"},
-		{"remote", "ikev2", "certificate"},
-		{"se", "softether", "password"},
+	for _, tc := range []struct{ listener, protocol, auth, edge string }{
+		{"ssl", "anyconnect", "password", "198.18.1.10"},
+		{"gp", "gp", "password", "198.18.1.10"},
+		{"forti", "fortinet", "password", "198.18.1.10"},
+		{"pulse", "pulse", "password", "198.18.1.10"},
+		{"sstp", "sstp", "password", "198.18.1.10"},
+		{"ovpn", "openvpn", "certificate", "198.18.1.10"},
+		{"awg", "amneziawg", "public-key", "198.18.1.10"},
+		{"remote", "ikev2", "certificate", "198.18.1.10"},
+		{"se", "softether", "password", "198.18.1.10"},
+		{"cisco", "cisco", "password", "198.18.2.10"},
+		{"l2tp", "l2tp", "password", "198.18.3.10"},
 	} {
 		t.Run(tc.protocol, func(t *testing.T) {
 			name := "m-" + tc.listener
@@ -92,7 +94,7 @@ func managedClients(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := adminCall("PUT", "/api/v1/clients/"+name+"/vpn", map[string]any{
-				"edge": "edge-lab", "listener": tc.listener, "endpoint": "198.18.1.10", "routes": []string{"10.78.0.0/24"}}); err != nil {
+				"edge": "edge-lab", "listener": tc.listener, "endpoint": tc.edge, "routes": []string{"10.78.0.0/24"}}); err != nil {
 				t.Fatal(err)
 			}
 			b, err = clientCall(c.Credential, "/api/v1/client/manifest", rep)
@@ -149,7 +151,7 @@ func managedClients(t *testing.T) {
 						user = wgPub // a peer is its key, and named after the machine
 					}
 					if s.Listener == tc.listener && s.User == user && s.End == nil {
-						if s.Protocol != tc.protocol || s.Auth != tc.auth || !strings.HasPrefix(s.Outer, "198.18.1.60:") || (tc.protocol == "amneziawg" && s.Name != name) {
+						if s.Protocol != tc.protocol || s.Auth != tc.auth || !strings.HasPrefix(s.Outer, strings.Replace(tc.edge, ".10", ".60", 1)+":") || (tc.protocol == "amneziawg" && s.Name != name) {
 							t.Errorf("%s's session: %+v", name, s)
 						}
 						return true

@@ -131,8 +131,9 @@ func TestEdgeLab(t *testing.T) {
 	}
 	byListener := map[string]session{}
 	var seen []session
+	waited := false
 	defer func() {
-		if t.Failed() {
+		if !waited {
 			t.Logf("sessions at the server: %+v", seen)
 		}
 	}()
@@ -152,6 +153,7 @@ func TestEdgeLab(t *testing.T) {
 		}
 		return true
 	})
+	waited = true
 	accessEnforced(t)
 	if s := byListener["office"]; s.Name != "wg-laptop" {
 		t.Errorf("the WireGuard session is named %q, want its peer's name, wg-laptop", s.Name)

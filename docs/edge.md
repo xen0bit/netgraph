@@ -148,6 +148,8 @@ was proved.
 | OpenVPN | the push reply assigns an address, after TLS verified the client certificate | the certificate's common name, or its whole subject (`certificate`) | the control channel ends (`disconnected`), or the client is silent past ping-restart (`unreachable`, timed at its last packet) |
 | SSTP | the data path opens: MS-CHAPv2 proved the password and the crypto binding tied it to the TLS session | the username (`password`) | the connection ends |
 | Ivanti (Pulse) | the gateway finishes configuring the client | the username (`password`) | the connection ends |
+| Cisco IPsec | phase 2 completes, after XAuth proved the user and Mode-Config gave their address | the XAuth username (`password`) | the client deletes the IKE SA; or a client silent for 150 s (asked after 30 s with R-U-THERE) is ended (`unreachable`, timed at its last authenticated packet); or the listener stops |
+| L2TP/IPsec | PPP's MS-CHAPv2 proved the user and IPCP brought their address up | the username (`password`) | PPP or the L2TP tunnel ends, or the client deletes the IKE SA |
 | SoftEther | the login's challenge proves the password, and the session is given an address (`10.70.0.x`; veepin's server names it in the welcome, as the segment has no DHCP) | the username (`password`) | the connection ends |
 | IKEv2 | IKE_AUTH assigns an address | the EAP username (`eap-mschapv2`), or the IKE identity a certificate matched (`certificate`) or the PSK covered (`psk`) | the peer's Delete ends the IKE SA and its lease goes back to the pool; or a peer silent through the liveness checks (`dpd-delay`, `dpd-timeout`: 30 s and 150 s by default) is ended (`unreachable`, timed at its last authenticated packet); or the listener stops. An IKE SA rekey moves the session with the lease |
 
@@ -289,8 +291,7 @@ Sessions follow the raw records for retention, and `db purge` removes them.
 
 This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
 
-- Sessions for the other protocols (Cisco IPsec, L2TP, SSH, Nebula, MASQUE,
-  L2TPv3).
+- Sessions for the other protocols (SSH, Nebula, MASQUE, L2TPv3).
 - One port for every TLS protocol. Each listener has its own port today, and a
   GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
 - Kicking a session from the server, and QR codes for WireGuard profiles.
