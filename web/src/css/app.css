@@ -69,7 +69,7 @@ button.toggle[aria-pressed="true"] { background: var(--ok); color: var(--bg); bo
 .window input[type="datetime-local"] { width: 12.5rem; font-size: 0.8rem; padding-left: 0.35rem; padding-right: 0.2rem; font-variant-numeric: tabular-nums; }
 .arrow { color: var(--fg-2); }
 .presets { display: inline-flex; }
-.presets button { border-radius: 0; margin-left: -1px; }
+.presets button { border-radius: 0; margin-left: -1px; padding-left: 7px; padding-right: 7px; }
 .presets button:first-child { border-radius: 6px 0 0 6px; }
 .presets button:last-child { border-radius: 0 6px 6px 0; }
 .presets button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
