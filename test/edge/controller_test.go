@@ -82,7 +82,7 @@ func labListeners(t *testing.T, wan string) []labListener {
 		// EAP and managed clients by certificate: with a certificate of its
 		// own, which a PSK or EAP client never sees.
 		managed(nat(edgeconf.Listener{Name: "remote", Protocol: "ikev2", Options: map[string]string{
-			"psk": "edge-lab-psk", "id": "vpn.example.com", "public": "198.18.1.10", "pool": "10.11.11.0/24",
+			"psk": "edge-lab-psk", "id": "vpn.example.com", "listen": "198.18.1.10", "public": "198.18.1.10", "pool": "10.11.11.0/24",
 			"tun": "ike-remote", "dpd-delay": "3", "dpd-timeout": "6"},
 			Files: map[string]string{"eap-users": "alice:wonderland\n", "cert": cert, "key": key}})),
 		managed(nat(edgeconf.Listener{Name: "gp", Protocol: "gp", Options: map[string]string{
@@ -109,6 +109,15 @@ func labListeners(t *testing.T, wan string) []labListener {
 		// managed client's, beside ivan's.
 		managed(nat(edgeconf.Listener{Name: "se", Protocol: "softether", Options: map[string]string{
 			"user": "ivan", "pass": "tank", "port": "5555", "tun": "se-se"}, Files: tls()})),
+		// Cisco IPsec and L2TP: the other two on UDP 500 and 4500, each on an
+		// edge address of its own. The group key and the PSK are shared by
+		// design; each machine's XAuth or MS-CHAPv2 secret is its own.
+		managed(nat(edgeconf.Listener{Name: "cisco", Protocol: "cisco", Options: map[string]string{
+			"group": "lab", "group-psk": "cisco-lab-psk", "user": "judy", "pass": "secret",
+			"listen": "198.18.2.10", "public": "198.18.2.10", "pool": "10.20.20.0/24", "tun": "ci-cisco"}})),
+		managed(nat(edgeconf.Listener{Name: "l2tp", Protocol: "l2tp", Options: map[string]string{
+			"psk": "l2tp-lab-psk", "user": "ken", "password": "secret",
+			"listen": "198.18.3.10", "public": "198.18.3.10", "pool": "10.21.21.0/24", "tun": "l2-l2tp"}})),
 		managed(nat(edgeconf.Listener{Name: "pulse", Protocol: "pulse", Options: map[string]string{
 			"user": "heidi", "pass": "trustno1", "port": "9443", "no-esp": "true", "public": "198.18.1.10",
 			"pool": "10.17.17.0/24", "tun": "pl-pulse"}, Files: tls()})),
