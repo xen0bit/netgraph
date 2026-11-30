@@ -147,3 +147,39 @@ func TestAccessHoldsOnlyWhatParses(t *testing.T) {
 		}
 	}
 }
+
+// Listeners share a port only if they speak TLS over TCP, name their own port,
+// and leave each name, and the port's default, to one of them.
+func TestShareValidation(t *testing.T) {
+	l := func(name, proto, port string, sh *Share) Listener {
+		return Listener{Name: name, Protocol: proto, Options: map[string]string{"port": port}, Share: sh}
+	}
+	ok := []Listener{
+		l("ssl", "anyconnect", "8443", &Share{Port: 443, Names: []string{"ac.example.com"}, Default: true}),
+		l("sstp", "sstp", "4443", &Share{Port: 443, Names: []string{"sstp.example.com", "s.example.com"}}),
+		l("pq", "pq-softether", "5555", &Share{Port: 443, Names: []string{"se.example.com"}}),
+	}
+	if err := (Bundle{Edge: "e", Listeners: ok}).Validate(); err != nil {
+		t.Fatalf("a good shared port: %v", err)
+	}
+	for name, ls := range map[string][]Listener{
+		"a UDP protocol":       {l("wg", "wireguard", "51820", &Share{Port: 443, Default: true})},
+		"no own port":          {{Name: "ssl", Protocol: "anyconnect", Share: &Share{Port: 443, Default: true}}},
+		"its own port":         {l("ssl", "anyconnect", "443", &Share{Port: 443, Default: true})},
+		"no names, no default": {l("ssl", "anyconnect", "8443", &Share{Port: 443})},
+		"a name twice":         {ok[0], l("b", "sstp", "4443", &Share{Port: 443, Names: []string{"ac.example.com"}})},
+		"two defaults":         {ok[0], l("b", "sstp", "4443", &Share{Port: 443, Default: true})},
+		"an upper-case name":   {l("ssl", "anyconnect", "8443", &Share{Port: 443, Names: []string{"AC.example.com"}})},
+		"a name that isn't":    {l("ssl", "anyconnect", "8443", &Share{Port: 443, Names: []string{"a b"}})},
+		"a listener on it":     {ok[0], l("gp", "gp", "443", nil)},
+	} {
+		if err := (Bundle{Edge: "e", Listeners: ls}).Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// Two ports, each with its own default and names, are fine.
+	two := append(append([]Listener{}, ok...), l("forti", "fortinet", "10443", &Share{Port: 8000, Names: []string{"ac.example.com"}, Default: true}))
+	if err := (Bundle{Edge: "e", Listeners: two}).Validate(); err != nil {
+		t.Errorf("two shared ports: %v", err)
+	}
+}

@@ -63,10 +63,14 @@ type Controller struct {
 	// SetAccess replaces the listeners' access policy; Edge.SetAccess in
 	// production. It runs before Apply, so a listener starts under its policy.
 	SetAccess func(map[string]edgeconf.Access) error
+	// SetShares makes the shared TLS ports what the listeners say;
+	// Edge.SetShares in production. It runs before Apply too.
+	SetShares func([]edgeconf.Listener) error
 
 	credential atomic.Pointer[string]
 	applied    uint64                     // the version running and confirmed
 	policy     map[string]edgeconf.Access // that version's access policy
+	listeners  []edgeconf.Listener        // that version's listeners, for its shared ports
 	// rolledBack is a version this edge applied and couldn't confirm. It is not
 	// tried again: if the version itself cut the edge off, retrying would cut
 	// it off on every poll. A person pushes a newer one.
@@ -134,6 +138,21 @@ func (c *Controller) Prepare() error {
 	}
 	c.applied = b.Version
 	c.policy = policyOf(b)
+	c.listeners = b.Listeners
+	return nil
+}
+
+// AppliedListeners are the listeners of the version the edge runs, for its
+// shared ports from the start.
+func (c *Controller) AppliedListeners() []edgeconf.Listener { return c.listeners }
+
+func (c *Controller) setShares(ls []edgeconf.Listener) map[string]string {
+	if c.SetShares == nil {
+		return nil
+	}
+	if err := c.SetShares(ls); err != nil {
+		return map[string]string{"": fmt.Sprintf("shared ports: %v", err)}
+	}
 	return nil
 }
 
@@ -315,8 +334,10 @@ func (c *Controller) apply(ctx context.Context, s edgeconf.Signed, b edgeconf.Bu
 	}
 	policy := policyOf(b)
 	accessErrs := c.setAccess(policy)
+	shareErrs := c.setShares(b.Listeners)
 	errs := c.Apply()
 	maps.Copy(errs, accessErrs)
+	maps.Copy(errs, shareErrs)
 	c.Logger.Info("edge: applied configuration", "version", b.Version, "listeners", len(next), "errors", len(errs))
 
 	deadline := time.Now().Add(c.ConfirmWithin)
@@ -332,6 +353,7 @@ func (c *Controller) apply(ctx context.Context, s edgeconf.Signed, b edgeconf.Bu
 				return fmt.Errorf("edge: rolling back: %w", err)
 			}
 			c.setAccess(c.policy)
+			c.setShares(c.listeners)
 			c.Apply()
 			c.rolledBack = b.Version
 			c.unreported = map[string]string{"": fmt.Sprintf("version %d rolled back: the edge could not confirm it with the controller within %s", b.Version, c.ConfirmWithin)}
@@ -348,6 +370,7 @@ func (c *Controller) apply(ctx context.Context, s edgeconf.Signed, b edgeconf.Bu
 	}
 	c.applied = b.Version
 	c.policy = policy
+	c.listeners = b.Listeners
 	c.prune(b.Version)
 	return nil
 }

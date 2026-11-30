@@ -61,21 +61,32 @@ func managedClients(t *testing.T) {
 	wgKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
 	wgPriv, wgPub := base64.StdEncoding.EncodeToString(wgKey.Bytes()), base64.StdEncoding.EncodeToString(wgKey.PublicKey().Bytes())
 
-	for _, tc := range []struct{ listener, protocol, auth, edge string }{
-		{"ssl", "anyconnect", "password", "198.18.1.10"},
-		{"gp", "gp", "password", "198.18.1.10"},
-		{"forti", "fortinet", "password", "198.18.1.10"},
-		{"pulse", "pulse", "password", "198.18.1.10"},
-		{"sstp", "sstp", "password", "198.18.1.10"},
-		{"ovpn", "openvpn", "certificate", "198.18.1.10"},
-		{"awg", "amneziawg", "public-key", "198.18.1.10"},
-		{"remote", "ikev2", "certificate", "198.18.1.10"},
-		{"se", "softether", "password", "198.18.1.10"},
-		{"cisco", "cisco", "password", "198.18.2.10"},
-		{"l2tp", "l2tp", "password", "198.18.3.10"},
+	type cell struct{ listener, protocol, auth, edge, as string }
+	for _, tc := range []cell{
+		{"ssl", "anyconnect", "password", "198.18.1.10", ""},
+		{"gp", "gp", "password", "198.18.1.10", ""},
+		{"forti", "fortinet", "password", "198.18.1.10", ""},
+		{"pulse", "pulse", "password", "198.18.1.10", ""},
+		{"sstp", "sstp", "password", "198.18.1.10", ""},
+		{"ovpn", "openvpn", "certificate", "198.18.1.10", ""},
+		{"awg", "amneziawg", "public-key", "198.18.1.10", ""},
+		{"remote", "ikev2", "certificate", "198.18.1.10", ""},
+		{"se", "softether", "password", "198.18.1.10", ""},
+		{"cisco", "cisco", "password", "198.18.2.10", ""},
+		{"l2tp", "l2tp", "password", "198.18.3.10", ""},
+		// The same five TLS listeners again, reached by name on the port
+		// they share.
+		{"ssl", "anyconnect", "password", "ac.vpn.example.com:7443", "m-ssl-shared"},
+		{"sstp", "sstp", "password", "sstp.vpn.example.com:7443", "m-sstp-shared"},
+		{"se", "softether", "password", "se.vpn.example.com:7443", "m-se-shared"},
+		{"forti", "fortinet", "password", "forti.vpn.example.com:7443", "m-forti-shared"},
+		{"pulse", "pulse", "password", "pulse.vpn.example.com:7443", "m-pulse-shared"},
 	} {
-		t.Run(tc.protocol, func(t *testing.T) {
-			name := "m-" + tc.listener
+		name := tc.as
+		if name == "" {
+			name = "m-" + tc.listener
+		}
+		t.Run(name, func(t *testing.T) {
 			b, err := adminCall("POST", "/api/v1/clients/"+name+"/enrollment", map[string]any{"roles": []string{"vpn"}})
 			if err != nil {
 				t.Fatal(err)
@@ -152,7 +163,7 @@ func managedClients(t *testing.T) {
 						user = wgPub // a peer is its key, and named after the machine
 					}
 					if s.Listener == tc.listener && s.User == user && s.End == nil {
-						if s.Protocol != tc.protocol || s.Auth != tc.auth || !strings.HasPrefix(s.Outer, strings.Replace(tc.edge, ".10", ".60", 1)+":") || (tc.protocol == "amneziawg" && s.Name != name) {
+						if s.Protocol != tc.protocol || s.Auth != tc.auth || !strings.HasPrefix(s.Outer, outerOf(tc.edge)) || (tc.protocol == "amneziawg" && s.Name != name) {
 							t.Errorf("%s's session: %+v", name, s)
 						}
 						held = s
@@ -181,4 +192,14 @@ func managedClients(t *testing.T) {
 			})
 		})
 	}
+}
+
+// outerOf is the address the managed container reaches an endpoint from: its
+// own on the edge address's network, which a shared port's names are on.
+func outerOf(endpoint string) string {
+	host := strings.Split(endpoint, ":")[0]
+	if strings.HasSuffix(host, ".vpn.example.com") {
+		host = "198.18.1.10"
+	}
+	return strings.Replace(host, ".10", ".60", 1) + ":"
 }

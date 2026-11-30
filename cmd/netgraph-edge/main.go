@@ -232,6 +232,10 @@ func run(args []string) error {
 	if ctl != nil {
 		ctl.Apply = e.ApplyListeners
 		ctl.SetAccess = e.SetAccess
+		ctl.SetShares = e.SetShares
+		if err := e.SetShares(ctl.AppliedListeners()); err != nil {
+			log.Error("edge: shared ports", "err", err)
+		}
 		// A kick names a session by this run's numbering: a kick for an
 		// earlier run of the edge names nothing here.
 		boot := ""
