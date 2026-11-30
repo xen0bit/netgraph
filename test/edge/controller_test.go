@@ -205,3 +205,20 @@ func accessEnforced(t *testing.T) {
 		t.Errorf("carol's connection to a denied port was answered (the server was busy), not dropped:\n%s", out)
 	}
 }
+
+// reconfigure writes the edge's listeners again with the WAN it now has,
+// after it started again, and waits for it to run them.
+func reconfigure(t *testing.T) {
+	t.Helper()
+	confirmedClean(t) // running again, so edge.sh has written /run/wan afresh
+	var wan string
+	waitFor(t, "the restarted edge to find its WAN", time.Minute, func() bool {
+		out, err := composeErr("exec", "-T", "edge", "cat", "/run/wan")
+		wan = strings.TrimSpace(out)
+		return err == nil && wan != ""
+	})
+	if _, err := adminCall("PUT", "/api/v1/edges/edge-lab/config", map[string]any{"listeners": labListeners(t, wan)}); err != nil {
+		t.Fatal(err)
+	}
+	confirmedClean(t)
+}

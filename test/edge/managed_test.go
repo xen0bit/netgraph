@@ -111,6 +111,8 @@ func managedClients(t *testing.T) {
 				if t.Failed() {
 					out, _ := composeErr("exec", "-T", "managed", "cat", "/tmp/"+name+".log")
 					t.Logf("veepin:\n%s", out)
+					out, _ = composeErr("exec", "-T", "edge", "sh", "-c", "cat /run/wan; ip -o -4 addr; ip route; iptables -t nat -S; iptables -S FORWARD")
+					t.Logf("edge:\n%s", out)
 				}
 				_, _ = composeErr("exec", "-T", "managed", "pkill", "-INT", "veepin")
 				waitFor(t, "veepin to stop", 30*time.Second, func() bool {
