@@ -21,7 +21,23 @@ type Report struct {
 	// a protocol that authenticates with one, so the server knows whether to
 	// send it a new one. Never the secret.
 	VPNSecretSum string `json:"vpn_secret_sum,omitempty"`
+	// Roles is how each role it runs is doing.
+	Roles map[string]RoleStatus `json:"roles,omitempty"`
 }
+
+// RoleStatus is how one role is doing, as the client sees it.
+type RoleStatus struct {
+	Version  string `json:"version,omitempty"`
+	Since    int64  `json:"since,omitempty"`    // when it last started, Unix milliseconds; 0 when it isn't running
+	Restarts int    `json:"restarts,omitempty"` // since the client started
+	// LastExit is why it last stopped, with its last line on stderr: at
+	// most MaxExitText bytes, of text from the role's binary.
+	LastExit   string `json:"last_exit,omitempty"`
+	LastExitAt int64  `json:"last_exit_at,omitempty"`
+}
+
+// MaxExitText bounds RoleStatus.LastExit.
+const MaxExitText = 256
 
 // Manifest is the server's answer: the roles it asks the client to run, and
 // the release to run them from, as the release key signed it. The client

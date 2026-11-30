@@ -42,6 +42,7 @@ type proc struct {
 	started       time.Time
 	cleanup       func()
 	stopping      bool
+	tail          *lineTail
 }
 
 type supervisor struct {
@@ -60,6 +61,8 @@ type supervisor struct {
 	// vpnProto and vpnRoutes are how it's started.
 	vpnSum, vpnProto string
 	vpnRoutes        []string
+	// health is what's known of each role across restarts.
+	health map[string]*roleHealth
 	// edgeKey is the controller key the last manifest carried, for an edge.
 	edgeKey string
 
@@ -179,6 +182,7 @@ func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
 	if s.vpn != nil {
 		rep.VPNKey, rep.VPNCSR, rep.VPNSecretSum = s.vpn.public, s.vpn.csr, clientproto.SecretSum(s.vpn.secret)
 	}
+	rep.Roles = s.roleStatus()
 	m, err := s.conn.manifest(ctx, s.state.Credential, rep)
 	if err != nil {
 		return 0, err
@@ -301,7 +305,8 @@ func (s *supervisor) start(ctx context.Context, p *proc) error {
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Args[0] = p.archive.Binary
 	cmd.Env = append(os.Environ(), env...)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	p.tail = &lineTail{w: os.Stderr}
+	cmd.Stdout, cmd.Stderr = os.Stderr, p.tail
 	if err := cmd.Start(); err != nil {
 		cleanup()
 		return err
@@ -369,6 +374,7 @@ func (s *supervisor) reap(ctx context.Context) {
 			if p.stopping {
 				continue
 			}
+			s.exited(p, err)
 			if prev := s.prev[r]; prev != nil && time.Since(p.started) < confirmWindow {
 				s.log.Error("the new release didn't stay up: putting the last one back", "role", r, "release", p.version, "err", err)
 				s.markBad(p.version)

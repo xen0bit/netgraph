@@ -14,6 +14,27 @@ export const roles = [
 const ms = (t) => (t ? Date.parse(t) : 0);
 const roleName = (r) => roles.find(([k]) => k === r)?.[1] || r;
 
+// looping_ is the roles that keep stopping: three restarts or more, the last
+// within ten minutes. The server alerts on the same.
+function looping_(c) {
+  return Object.entries(c.health || {})
+    .filter(([, h]) => (h.restarts || 0) >= 3 && h.last_exit_at && Date.now() - ms(h.last_exit_at) < 10 * 60_000)
+    .map(([r]) => r);
+}
+
+// healthHTML is each role as the client last said: running since when, how
+// often it restarted, and why it last stopped, in its own (escaped) words.
+export function healthHTML(c) {
+  const rows = Object.entries(c.health || {}).map(([r, h]) => `<tr>
+      <td>${esc(roleName(r))}</td>
+      <td class="mono">${esc(h.version || "")}</td>
+      <td>${h.since ? esc(ago(Date.now() - ms(h.since))) : `<span class="muted">not running</span>`}</td>
+      <td class="num">${Number(h.restarts || 0)}</td>
+      <td>${h.last_exit ? `<span class="mono">${esc(h.last_exit)}</span> <span class="muted">${esc(ago(Date.now() - ms(h.last_exit_at)))}</span>` : ""}</td>
+    </tr>`).join("");
+  return rows ? `<h3>Running</h3><table class="mini"><thead><tr><th>Role</th><th>Release</th><th>Up</th><th>Restarts</th><th>Last stopped</th></tr></thead><tbody>${rows}</tbody></table>` : "";
+}
+
 // state is what a client is doing, in a word, and what's wrong.
 export function clientState(c, offer) {
   if (c.awaiting_enrollment) {
@@ -23,6 +44,8 @@ export function clientState(c, offer) {
   if (!c.last_seen) return { text: "Enrolled, not yet run", cls: "sev-medium" };
   const quiet = Date.now() - ms(c.last_seen) > 15 * 60_000;
   if (quiet) return { text: "Quiet", cls: "sev-medium" };
+  const looping = looping_(c);
+  if (looping.length) return { text: `Restarting: ${looping.map(roleName).join(", ")}`, cls: "sev-high" };
   const notAllowed = (c.roles || []).filter((r) => !(c.allowed || []).includes(r));
   if (notAllowed.length) return { text: `Not allowed here: ${notAllowed.map(roleName).join(", ")}`, cls: "sev-medium" };
   const behind = offer && Object.values(c.running || {}).some((v) => v !== offer);
@@ -117,6 +140,7 @@ export function clientDetail(c, dist, edges, admin) {
     <dl class="facts-list">${facts}</dl>
     ${admin ? `<h3>Roles</h3><form data-client-roles="${esc(c.name)}">${roles.map(([k, l, hint]) => `<label title="${esc(hint)}"><input type="checkbox" name="role" value="${k}"${(c.roles || []).includes(k) ? " checked" : ""}> ${esc(l)}</label>`).join(" ")}
       <button type="submit">Save</button></form>` : ""}
+    ${healthHTML(c)}
     ${vpn}
     ${admin ? `<h3>Credential</h3><p><button type="button" data-client-reenroll="${esc(c.name)}">Re-enroll</button> <span class="muted">A new token; the machine's credential stops working until it enrolls with it.</span></p>
     <h3>Forget</h3><p class="muted">Revokes its credential: what it runs stops reporting, and its sensor and agent leave their lists. What they recorded stays.</p>

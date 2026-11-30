@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/xen0bit/netgraph/internal/buildinfo"
 	"github.com/xen0bit/netgraph/internal/clientproto"
@@ -258,7 +259,7 @@ func (s *Server) clientManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cfg.Store.ReportClient(r.Context(), name, store.ClientReport{Version: rep.Version, OS: rep.OS, Arch: rep.Arch,
-		Allowed: rep.Allowed, Running: rep.Running, VPNKey: rep.VPNKey, LastSeen: time.Now()}); err != nil {
+		Allowed: rep.Allowed, Running: rep.Running, VPNKey: rep.VPNKey, Health: roleHealth(rep.Roles), LastSeen: time.Now()}); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -468,4 +469,34 @@ func (s *Server) clearClientVPN(w http.ResponseWriter, r *http.Request) {
 	}
 	s.dropClientVPN(r.Context(), name, c.VPN)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// roleHealth is what a client said of its roles, as the store keeps it. The
+// text is the role binary's own, so it stays text: printable, and bounded.
+func roleHealth(in map[string]clientproto.RoleStatus) map[string]store.RoleHealth {
+	out := map[string]store.RoleHealth{}
+	ms := func(v int64) *time.Time {
+		if v <= 0 {
+			return nil
+		}
+		t := time.UnixMilli(v).UTC()
+		return &t
+	}
+	for role, st := range in {
+		if !slices.Contains(store.ClientRoles, role) {
+			continue
+		}
+		out[role] = store.RoleHealth{Version: printable(st.Version), Since: ms(st.Since), Restarts: max(st.Restarts, 0),
+			LastExit: printable(st.LastExit), LastExitAt: ms(st.LastExitAt)}
+	}
+	return out
+}
+
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }
