@@ -58,6 +58,12 @@ type supervisor struct {
 	vpn   *wgIdentity
 	// edgeKey is the controller key the last manifest carried, for an edge.
 	edgeKey string
+
+	// exe is the client's own binary, which it updates unless noSelfUpdate;
+	// restart is set once it has, to stop what runs and start as the new one.
+	exe          string
+	noSelfUpdate bool
+	restart      bool
 }
 
 // testPoll, set by tests, replaces the server's poll interval.
@@ -90,7 +96,7 @@ func supported(role string) bool {
 }
 
 func (s *supervisor) run(ctx context.Context) error {
-	s.procs, s.prev = map[string]*proc{}, map[string]*proc{}
+	s.procs, s.prev, s.restart = map[string]*proc{}, map[string]*proc{}, false
 	s.badMu.Lock()
 	s.bad = map[string]bool{}
 	s.badMu.Unlock()
@@ -106,15 +112,24 @@ func (s *supervisor) run(ctx context.Context) error {
 			s.log.Warn("this role can't run on this platform", "role", r, "os", runtime.GOOS)
 		}
 	}
+	if !s.noSelfUpdate && s.exe != "" && s.selfStart() {
+		return nil
+	}
 	s.log.Info("netgraph-client running", "server", s.state.Server, "name", s.state.Name, "allowed", strings.Join(s.allowed, ","), "version", buildinfo.Version)
 	poll := time.Duration(0)
 	tick := time.NewTicker(min(5*time.Second, max(testPoll, 100*time.Millisecond)))
 	defer tick.Stop()
 	next := time.Now()
+	started, answered, settled := time.Now(), false, false
 	defer s.stopAll()
 	for {
 		if time.Now().After(next) {
 			d, err := s.once(ctx)
+			if s.restart {
+				s.stopAll()
+				return reexec(s.exe)
+			}
+			answered = answered || err == nil
 			if err != nil {
 				s.log.Warn("asking the server what to run", "err", err)
 				var he *httpErr
@@ -135,6 +150,16 @@ func (s *supervisor) run(ctx context.Context) error {
 			return nil
 		case <-tick.C:
 			s.reap(ctx)
+			if !settled && answered && time.Since(started) >= confirmWindow {
+				settled = true
+				s.selfSettled()
+			}
+			if !settled && !answered && time.Since(started) >= settleTime {
+				settled = true
+				if !s.noSelfUpdate && s.selfUnsettled() {
+					return nil
+				}
+			}
 		}
 	}
 }
@@ -186,6 +211,10 @@ func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
 		return poll, fmt.Errorf("the server offered %s with the manifest of %s", m.Release, rel.Version)
 	}
 	v := strings.TrimPrefix(rel.Version, "v")
+	if s.selfUpdate(ctx, rel, p) {
+		s.restart = true
+		return poll, nil
+	}
 	for _, r := range allRoles {
 		if !want[r] {
 			continue
