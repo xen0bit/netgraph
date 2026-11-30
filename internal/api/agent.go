@@ -34,6 +34,9 @@ func (s *Server) agentHello(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err)
 		return
 	}
+	if !agentNameOK(w, r, h.Name) {
+		return
+	}
 	if err := s.cfg.Store.RegisterAgent(r.Context(), &h, ""); err != nil {
 		s.fail(w, err)
 		return
@@ -45,6 +48,9 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 	var b agent.Batch
 	if err := json.NewDecoder(io.LimitReader(r.Body, 32<<20)).Decode(&b); err != nil {
 		httpError(w, http.StatusBadRequest, err)
+		return
+	}
+	if !agentNameOK(w, r, b.Agent) || b.Hello != nil && !agentNameOK(w, r, b.Hello.Name) {
 		return
 	}
 	counts, err := s.cfg.Store.IngestAgentBatch(r.Context(), &b)

@@ -30,6 +30,7 @@ import (
 
 	"github.com/xen0bit/netgraph/internal/alert"
 	"github.com/xen0bit/netgraph/internal/buildinfo"
+	"github.com/xen0bit/netgraph/internal/dist"
 	"github.com/xen0bit/netgraph/internal/graph"
 	"github.com/xen0bit/netgraph/internal/graph/d2render"
 	"github.com/xen0bit/netgraph/internal/llm"
@@ -58,6 +59,9 @@ type Config struct {
 	// EdgeKey signs the configuration served to edges (internal/edgeconf); nil
 	// turns enrollment and configuration off.
 	EdgeKey ed25519.PrivateKey
+	// Dist is the store of signed releases netgraph-client runs from; nil
+	// offers none.
+	Dist *dist.Store
 	// Proxy trusts a reverse proxy to say who someone is. Nil trusts none.
 	Proxy *ProxyAuth
 	// Notify is where alerts go, for Settings. Nil when there are none.
@@ -235,6 +239,7 @@ func New(cfg Config) *Server {
 	s.registerAgentRoutes()
 	s.registerVPNRoutes()
 	s.registerEdgeRoutes()
+	s.registerClientRoutes()
 	s.mux.Handle("POST /api/v1/ask", s.require(RoleViewer, s.ask))
 	s.mux.Handle("POST /api/v1/annotations", s.require(RoleOperator, s.createAnnotation))
 	s.mux.Handle("DELETE /api/v1/annotations/{id}", s.require(RoleOperator, s.deleteAnnotation))
@@ -386,7 +391,7 @@ func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
-	if !tokenOK(r, s.ingestToken()) && !s.edgeIngest(r) {
+	if !tokenOK(r, s.ingestToken()) && !s.edgeIngest(r) && !s.clientIngest(r) {
 		httpError(w, http.StatusUnauthorized, errors.New("missing or wrong ingest token"))
 		return
 	}
@@ -852,7 +857,7 @@ func (s *Server) setLabel(w http.ResponseWriter, r *http.Request) {
 // sensorOwnConfig tells a sensor what's asked of it. It takes the ingest token, as
 // shipping does; there's nothing secret in it, so unlike Wi-Fi keys -no-auth is no bar.
 func (s *Server) sensorOwnConfig(w http.ResponseWriter, r *http.Request) {
-	if !tokenOK(r, s.ingestToken()) {
+	if !tokenOK(r, s.ingestToken()) && !s.clientIngest(r) {
 		httpError(w, http.StatusUnauthorized, errors.New("missing or wrong ingest token"))
 		return
 	}

@@ -1,0 +1,387 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/xen0bit/netgraph/internal/buildinfo"
+	"github.com/xen0bit/netgraph/internal/clientproto"
+	"github.com/xen0bit/netgraph/internal/release"
+)
+
+var (
+	// confirmWindow is how long a new version must stay up before it's kept.
+	// One that exits sooner is put back to what ran before, and isn't tried
+	// again while this client runs.
+	confirmWindow = time.Minute
+	// minPoll and maxPoll bound how often the server is asked.
+	minPoll, maxPoll = 30 * time.Second, time.Hour
+	// restartPause is how long an exited role waits to start again.
+	restartPause = 2 * time.Second
+)
+
+// proc is one role's binary, running or about to be.
+type proc struct {
+	role, version string
+	archive       release.Archive
+	bin           []byte
+	cmd           *exec.Cmd
+	done          chan error
+	started       time.Time
+	cleanup       func()
+	stopping      bool
+}
+
+type supervisor struct {
+	log     *slog.Logger
+	conn    *conn
+	state   state
+	allowed []string
+	extra   roleFlags
+
+	procs map[string]*proc // role -> what runs
+	prev  map[string]*proc // role -> what ran before an upgrade, until it's confirmed
+	badMu sync.Mutex
+	bad   map[string]bool // versions that didn't stay up
+	vpn   *wgIdentity
+	// edgeKey is the controller key the last manifest carried, for an edge.
+	edgeKey string
+}
+
+// testPoll, set by tests, replaces the server's poll interval.
+var testPoll time.Duration
+
+// platform is this machine's, as release archives name it.
+func platform() release.Platform {
+	p := release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	if bi, ok := debug.ReadBuildInfo(); ok && p.Arch == "arm" {
+		for _, s := range bi.Settings {
+			if s.Key == "GOARM" {
+				p.ARM = strings.TrimSuffix(s.Value, ",softfloat")
+			}
+		}
+	}
+	return p
+}
+
+// supported is whether a role can run here at all.
+func supported(role string) bool {
+	switch role {
+	case "edge":
+		return runtime.GOOS == "linux"
+	case "vpn":
+		return runtime.GOOS == "linux" || runtime.GOOS == "darwin"
+	case "sensor":
+		return runtime.GOOS == "linux"
+	}
+	return true
+}
+
+func (s *supervisor) run(ctx context.Context) error {
+	s.procs, s.prev = map[string]*proc{}, map[string]*proc{}
+	s.badMu.Lock()
+	s.bad = map[string]bool{}
+	s.badMu.Unlock()
+	if slices.Contains(s.allowed, "vpn") {
+		id, err := loadWGIdentity(filepath.Join(s.state.Dir, "vpn"))
+		if err != nil {
+			return err
+		}
+		s.vpn = id
+	}
+	for _, r := range s.allowed {
+		if !supported(r) {
+			s.log.Warn("this role can't run on this platform", "role", r, "os", runtime.GOOS)
+		}
+	}
+	s.log.Info("netgraph-client running", "server", s.state.Server, "name", s.state.Name, "allowed", strings.Join(s.allowed, ","), "version", buildinfo.Version)
+	poll := time.Duration(0)
+	tick := time.NewTicker(min(5*time.Second, max(testPoll, 100*time.Millisecond)))
+	defer tick.Stop()
+	next := time.Now()
+	defer s.stopAll()
+	for {
+		if time.Now().After(next) {
+			d, err := s.once(ctx)
+			if err != nil {
+				s.log.Warn("asking the server what to run", "err", err)
+				var he *httpErr
+				if errors.As(err, &he) && he.code == http.StatusUnauthorized {
+					s.log.Error("the server no longer knows this client's credential: it was forgotten or re-enrolled. Stopping what it ran.")
+					s.stopAll()
+				}
+				d = max(poll, minPoll)
+			}
+			poll = min(max(d, minPoll), maxPoll)
+			if testPoll > 0 {
+				poll = testPoll
+			}
+			next = time.Now().Add(poll)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+			s.reap(ctx)
+		}
+	}
+}
+
+// once asks the server what to run, and makes it so.
+func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
+	p := platform()
+	rep := clientproto.Report{Version: buildinfo.Version, OS: p.OS, Arch: p.Arch, ARM: p.ARM, Allowed: s.allowed, Running: map[string]string{}}
+	for r, pr := range s.procs {
+		rep.Running[r] = pr.version
+	}
+	if s.vpn != nil {
+		rep.VPNKey = s.vpn.public
+	}
+	m, err := s.conn.manifest(ctx, s.state.Credential, rep)
+	if err != nil {
+		return 0, err
+	}
+	poll := time.Duration(m.PollS) * time.Second
+	if m.EdgeKey != "" {
+		s.edgeKey = m.EdgeKey
+	}
+	want := map[string]bool{}
+	for _, r := range m.Roles {
+		if slices.Contains(s.allowed, r) && supported(r) {
+			want[r] = true
+		} else if !slices.Contains(s.allowed, r) {
+			s.log.Debug("the server asks for a role this machine doesn't allow", "role", r)
+		}
+	}
+	for r := range s.procs {
+		if !want[r] {
+			s.log.Info("the server no longer asks for this role", "role", r)
+			s.stop(r)
+		}
+	}
+	if m.Release == "" {
+		if len(want) > 0 {
+			s.log.Warn("the server offers no release to run: it needs netgraph dist fetch, and serve -dist-dir")
+		}
+		return poll, nil
+	}
+	// The server chose the release; the release key says what's in it.
+	rel, err := release.Open(m.Signed, m.Signature, release.Keys)
+	if err != nil {
+		return poll, fmt.Errorf("release %s: %w", m.Release, err)
+	}
+	if strings.TrimPrefix(rel.Version, "v") != strings.TrimPrefix(m.Release, "v") {
+		return poll, fmt.Errorf("the server offered %s with the manifest of %s", m.Release, rel.Version)
+	}
+	v := strings.TrimPrefix(rel.Version, "v")
+	for _, r := range allRoles {
+		if !want[r] {
+			continue
+		}
+		cur := s.procs[r]
+		if cur != nil && cur.version == v {
+			if r == "vpn" {
+				s.vpnConfig(m.VPN) // the peer may have moved
+			}
+			continue
+		}
+		if s.isBad(v) {
+			continue
+		}
+		// Never back to an older release than runs, unless it's the one
+		// this client just fell back from: the server chooses, but can't
+		// wind a fleet back to a version with a known hole.
+		if cur != nil && buildinfo.Older(v, cur.version) {
+			s.log.Warn("refusing an older release than runs", "role", r, "runs", cur.version, "offered", v)
+			continue
+		}
+		if r == "vpn" && !s.vpnConfig(m.VPN) {
+			continue
+		}
+		a, ok := rel.For(release.Binaries[r], p)
+		if !ok {
+			s.log.Warn("the release has no build of this role for this platform", "role", r, "release", v, "os", p.OS, "arch", p.Arch, "arm", p.ARM)
+			continue
+		}
+		b, err := s.conn.archive(ctx, s.state.Credential, v, a)
+		if err != nil {
+			s.log.Warn("fetching", "role", r, "release", v, "err", err)
+			continue
+		}
+		bin, err := release.Extract(a, b)
+		if err != nil {
+			s.log.Warn("unpacking", "role", r, "release", v, "err", err)
+			continue
+		}
+		np := &proc{role: r, version: v, archive: a, bin: bin}
+		if cur != nil {
+			s.log.Info("upgrading", "role", r, "from", cur.version, "to", v)
+			s.stop(r)
+			s.prev[r] = cur
+		}
+		if err := s.start(ctx, np); err != nil {
+			s.log.Error("starting", "role", r, "release", v, "err", err)
+			s.fallBack(ctx, r, v)
+		}
+	}
+	return poll, nil
+}
+
+// start runs a role's binary, from memory where the platform allows.
+func (s *supervisor) start(ctx context.Context, p *proc) error {
+	path, cleanup, err := execPath(p.bin, filepath.Join(s.state.Dir, "bin"), p.archive.Binary+"-"+p.version)
+	if err != nil {
+		return err
+	}
+	args, env, err := s.argv(p.role)
+	if err != nil {
+		cleanup()
+		return err
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Args[0] = p.archive.Binary
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Start(); err != nil {
+		cleanup()
+		return err
+	}
+	p.cmd, p.cleanup, p.started, p.done = cmd, cleanup, time.Now(), make(chan error, 1)
+	go func() { p.done <- cmd.Wait() }()
+	s.procs[p.role] = p
+	s.log.Info("started", "role", p.role, "release", p.version, "pid", cmd.Process.Pid)
+	return nil
+}
+
+// argv is how each role's binary is started: as this client, with its
+// credential in the environment rather than on a command line or in a file.
+func (s *supervisor) argv(role string) ([]string, []string, error) {
+	common := []string{"-server", s.state.Server, "-name", s.state.Name}
+	if s.state.CAFile != "" {
+		common = append(common, "-ca-file", s.state.CAFile)
+	}
+	extra := s.extra.args(role)
+	switch role {
+	case "sensor":
+		if s.state.Insecure {
+			common = append(common, "-insecure-skip-verify")
+		}
+		return append(append([]string{"run"}, common...), extra...), []string{"NETGRAPH_TOKEN=" + s.state.Credential}, nil
+	case "agent":
+		return append(common, extra...), []string{"NETGRAPH_AGENT_TOKEN=" + s.state.Credential}, nil
+	case "edge":
+		if s.edgeKey == "" {
+			return nil, nil, errors.New("the server sent no controller key: it needs -edge-key-file to run edges")
+		}
+		dir := filepath.Join(s.state.Dir, "edge")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, nil, err
+		}
+		// An edge proves itself with its credential, as the client does.
+		if err := os.WriteFile(filepath.Join(dir, "credential"), []byte(s.state.Credential), 0o600); err != nil {
+			return nil, nil, err
+		}
+		if s.state.Insecure {
+			common = append(common, "-insecure-skip-verify")
+		}
+		return append(append([]string{"run", "-controller-key", s.edgeKey, "-state-dir", dir}, common...), extra...), nil, nil
+	case "vpn":
+		return append([]string{"connect", "wireguard", "-config", s.vpn.configPath(), "-full-tunnel=false"}, extra...), nil, nil
+	}
+	return nil, nil, fmt.Errorf("no role %q", role)
+}
+
+// reap notices what exited: a new version that didn't stay up is put back,
+// anything else is restarted, after a pause.
+func (s *supervisor) reap(ctx context.Context) {
+	for r, p := range s.procs {
+		select {
+		case err := <-p.done:
+			p.cleanup()
+			delete(s.procs, r)
+			if p.stopping {
+				continue
+			}
+			if prev := s.prev[r]; prev != nil && time.Since(p.started) < confirmWindow {
+				s.log.Error("the new release didn't stay up: putting the last one back", "role", r, "release", p.version, "err", err)
+				s.markBad(p.version)
+				delete(s.prev, r)
+				prev.cmd, prev.done = nil, nil
+				if err := s.start(ctx, prev); err != nil {
+					s.log.Error("putting the last release back", "role", r, "err", err)
+				}
+				continue
+			}
+			s.log.Warn("exited: restarting", "role", r, "release", p.version, "err", err)
+			p.cmd, p.done = nil, nil
+			time.Sleep(restartPause)
+			if err := s.start(ctx, p); err != nil {
+				s.log.Error("restarting", "role", r, "err", err)
+			}
+		default:
+			if s.prev[r] != nil && time.Since(p.started) >= confirmWindow {
+				s.log.Info("the new release stayed up: keeping it", "role", r, "release", p.version)
+				delete(s.prev, r)
+			}
+		}
+	}
+}
+
+// fallBack puts a role's previous release back after the new one failed to start.
+func (s *supervisor) fallBack(ctx context.Context, role, version string) {
+	s.markBad(version)
+	if prev := s.prev[role]; prev != nil {
+		delete(s.prev, role)
+		prev.cmd, prev.done = nil, nil
+		if err := s.start(ctx, prev); err != nil {
+			s.log.Error("putting the last release back", "role", role, "err", err)
+		}
+	}
+}
+
+func (s *supervisor) markBad(v string) {
+	s.badMu.Lock()
+	defer s.badMu.Unlock()
+	s.bad[v] = true
+}
+
+func (s *supervisor) isBad(v string) bool {
+	s.badMu.Lock()
+	defer s.badMu.Unlock()
+	return s.bad[v]
+}
+
+func (s *supervisor) stop(role string) {
+	p := s.procs[role]
+	if p == nil || p.cmd == nil || p.cmd.Process == nil {
+		return
+	}
+	p.stopping = true
+	_ = p.cmd.Process.Signal(os.Interrupt)
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		_ = p.cmd.Process.Kill()
+		<-p.done
+	}
+	p.cleanup()
+	delete(s.procs, role)
+}
+
+func (s *supervisor) stopAll() {
+	for r := range s.procs {
+		s.stop(r)
+	}
+}

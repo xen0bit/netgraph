@@ -23,6 +23,7 @@ import (
 	"github.com/xen0bit/netgraph/internal/api"
 	"github.com/xen0bit/netgraph/internal/asn"
 	"github.com/xen0bit/netgraph/internal/buildinfo"
+	"github.com/xen0bit/netgraph/internal/dist"
 	"github.com/xen0bit/netgraph/internal/edgeconf"
 	"github.com/xen0bit/netgraph/internal/geo"
 	"github.com/xen0bit/netgraph/internal/hass"
@@ -51,6 +52,7 @@ func runServe(args []string) error {
 	cert := fs.String("tls-cert", etcCredential("tls.crt"), "TLS certificate (PEM); under the systemd unit, /etc/netgraph/tls.crt")
 	key := fs.String("tls-key", etcCredential("tls.key"), "TLS key (PEM); under the systemd unit, /etc/netgraph/tls.key")
 	wifiKeyFile := fs.String("wifi-key-file", envOr("NETGRAPH_WIFI_KEY_FILE", etcCredential("wifi.keys")), "WPA/WPA2 passphrases, PMKs and WEP keys served to sensors for Wi-Fi decryption; $NETGRAPH_WIFI_KEY_FILE; under the systemd unit, /etc/netgraph/wifi.keys")
+	distDir := fs.String("dist-dir", envOr("NETGRAPH_DIST_DIR", ""), "signed releases netgraph-client runs from (netgraph dist fetch fills it); $NETGRAPH_DIST_DIR; without it, clients enroll but get nothing to run")
 	edgeKeyFile := fs.String("edge-key-file", envOr("NETGRAPH_EDGE_KEY_FILE", etcCredential("edge.key")), "the controller's key for signing edge configuration (netgraph edge keygen); $NETGRAPH_EDGE_KEY_FILE; without it, edges can't be enrolled or configured")
 	alertURL := fs.String("alert-webhook", envOr("NETGRAPH_ALERT_WEBHOOK", ""), "POST a JSON alert here when a new device joins the network; $NETGRAPH_ALERT_WEBHOOK")
 	alertLearn := fs.String("alert-learn", "24h", "after the first sensor connects, learn the network this long before alerting on new devices")
@@ -318,7 +320,7 @@ func runServe(args []string) error {
 	}
 	defer st.Close()
 
-	cfg := api.Config{Store: st, IngestToken: ingestTok, ReadToken: readTok, OperatorToken: operatorTok, AdminToken: adminTok, AgentToken: agentTok, EdgeKey: edgeKey, Proxy: proxy, WiFi: wifiKeys, Web: web.FS, Logger: log}
+	cfg := api.Config{Store: st, IngestToken: ingestTok, ReadToken: readTok, OperatorToken: operatorTok, AdminToken: adminTok, AgentToken: agentTok, EdgeKey: edgeKey, Proxy: proxy, Dist: distStore(*distDir), WiFi: wifiKeys, Web: web.FS, Logger: log}
 	if notifier != nil { // not a nil pointer in an interface
 		cfg.Notify = notifier
 	}
@@ -905,4 +907,12 @@ func reloadASN(ctx context.Context, path string, networks *atomic.Pointer[asn.DB
 		log.Info("reloaded asn table", "ranges", table.Len())
 		enrichASN(ctx, st, log)
 	}
+}
+
+// distStore is serve's store of releases, if it was given one.
+func distStore(dir string) *dist.Store {
+	if dir == "" {
+		return nil
+	}
+	return &dist.Store{Dir: dir}
 }

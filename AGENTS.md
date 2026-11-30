@@ -44,9 +44,21 @@ that are easy to break.
 - **The sensor persists nothing.** It writes no file: no database, spool,
   cache or keyring on disk. Its only inputs from disk are the token and CA
   files it is pointed at. (The kernel's connection table comes over netlink.)
+  Run by `netgraph-client` on Linux, it runs from a sealed memfd, and the
+  client's credential is the one file.
 - **The server can't do much to a sensor.** `wire.SensorConfig` is a short list of bounded
   settings, held in memory only: nothing in it may run anything, name a path, or change where
-  data goes. Upgrades are prompted, never performed.
+  data goes. To a standalone sensor or agent, upgrades are prompted, never performed.
+- **The server chooses what a client runs, but can't author it** (`cmd/netgraph-client`,
+  `internal/release`, `internal/dist`). A client runs only binaries from a release whose
+  manifest the release key signed, each checked against the manifest's SHA-256 before it runs,
+  and never a release older than it runs. The key's public half is built in
+  (`internal/release/key.go`), and its private half is CI's secret, never on a server. A client
+  runs only the roles its machine allows (`-roles`): the server may ask for fewer, never more,
+  and sends data (roles, a release, a VPN peer), never a command, a path or a role's flags. A
+  new release that exits within a minute is put back by itself. Each role reports with the
+  client's own credential, under its own name only. Forgetting the client revokes it, and the
+  client imports nothing of the server's or of `vpn/` (`cmd/netgraph-client/deps_test.go`).
 - **Wi-Fi keys are configured on the server; decryption happens on the
   sensor, in pure Go.** `netgraph serve -wifi-key-file` holds the
   passphrases, derives PMKs (`internal/wifi`), and serves only PMKs and WEP
@@ -107,9 +119,10 @@ that are easy to break.
   neither MCP nor the LLM mode can change anything; keep it that way. A model's
   statement with no real tool call behind it is dropped (`llm.finish`). LLM use is off
   unless configured, and asked for per question, and a model off the network warns first.
-- **Every route but ingest, the host agent's and an edge's own goes through `Server.require`** (the
-  agent's use `requireAgent` and their own token, off when it's unset; an edge's check its own
-  credential, `edgeAuth`, and never run under `-no-auth`) with the least role it
+- **Every route but ingest, the host agent's, an edge's and a client's own goes through `Server.require`** (the
+  agent's use `requireAgent` and their own token, off when it's unset, or a client's credential with
+  the agent role; an edge's check its own credential, `edgeAuth`, and a client's `clientAuth`, and
+  neither runs under `-no-auth`) with the least role it
   needs: reads are `RoleViewer`, changes `RoleOperator`. Until an operator or admin token
   exists, the read token does everything, so upgrading never changes who can do what. A
   proxy's user header counts only from `-trusted-proxy` addresses, and cookie-borne

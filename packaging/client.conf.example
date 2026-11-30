@@ -1,0 +1,11 @@
+# netgraph-client run's settings. Enroll once first:
+#   netgraph-client enroll -server https://netgraph.example:8443 -name $(hostname) -token …
+#
+# The roles this machine allows (sensor, agent, edge, vpn): its own limit. The
+# server can ask for fewer, never more.
+NETGRAPH_CLIENT_ROLES=sensor
+# Extra flags for a role's binary, one variable a role.
+NETGRAPH_CLIENT_SENSOR_FLAGS=-iface br-lan
+#NETGRAPH_CLIENT_AGENT_FLAGS=-cmdlines
+#NETGRAPH_CLIENT_EDGE_FLAGS=
+#NETGRAPH_CLIENT_VPN_FLAGS=

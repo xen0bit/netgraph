@@ -62,7 +62,7 @@ func TestAreasRememberTheirView(t *testing.T) {
 	s.run(chromedp.Click(`#subtabs [data-tab="dns"]`, chromedp.ByQuery))
 	s.waitFor("DNS", `!document.querySelector("#view-dns").hidden && location.hash.includes("tab=dns")`)
 	s.run(chromedp.Click(`.tabs [data-area="fleet"]`, chromedp.ByQuery))
-	s.waitFor("Fleet with its sub-views", `!document.querySelector("#view-sensors").hidden && !!document.querySelector('#subtabs [data-tab="agents"]')`)
+	s.waitFor("Fleet with its sub-views", `!document.querySelector("#view-clients").hidden && !!document.querySelector('#subtabs [data-tab="agents"]')`)
 	s.run(chromedp.Click(`.tabs [data-area="home"]`, chromedp.ByQuery))
 	s.waitFor("Home with no sub-views", `!document.querySelector("#view-home").hidden && document.querySelector("#subtabs").hidden`)
 	s.run(chromedp.Click(`.tabs [data-area="activity"]`, chromedp.ByQuery))
@@ -209,6 +209,8 @@ func TestSettings(t *testing.T) {
 	s.run(chromedp.Click(`[data-theme-set=""]`, chromedp.ByQuery))
 	s.waitFor("the system's", `!document.documentElement.dataset.theme && !localStorage.getItem("netgraph.theme")`)
 	s.run(chromedp.Click(`.tabs [data-area="fleet"]`, chromedp.ByQuery))
+	s.waitFor("Fleet's views", `!!document.querySelector('#subtabs [data-tab="sensors"]')`)
+	s.run(chromedp.Click(`#subtabs [data-tab="sensors"]`, chromedp.ByQuery))
 	s.waitFor("Sensors, under Fleet", `!document.querySelector("#view-sensors").hidden`)
 }
 

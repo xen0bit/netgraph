@@ -54,3 +54,14 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The manifest netgraph-client trusts: every archive's name and
+      # SHA-256, signed with the release key (whose public half is built into
+      # netgraph and netgraph-client). A server only mirrors what it signed.
+      - name: Sign the release manifest
+        env:
+          NETGRAPH_RELEASE_KEY: ${{ secrets.NETGRAPH_RELEASE_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          go run ./cmd/netgraph release sign -dist dist -version "$GITHUB_REF_NAME"
+          go run ./cmd/netgraph release verify -dir dist
+          gh release upload "$GITHUB_REF_NAME" dist/release.json dist/release.json.sig --clobber

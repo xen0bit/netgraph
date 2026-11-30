@@ -79,6 +79,9 @@ netgraph graph -from -1h -o window.svg
 
 - [Deployment](docs/deployment.md): routers (OpenWrt, generic Linux),
   Docker (sidecar, host, server), packages, TLS and tokens, sizing.
+- [Clients](docs/clients.md): `netgraph-client` on each machine runs the
+  sensor, agent, edge or VPN connection the server asks for, from signed
+  releases, and follows the server's upgrades.
 - [Using netgraph](docs/usage.md): the CLI, the TUI and the web UI.
 - [Concepts](docs/concepts.md): the data model, how time windows work,
   how names and devices are correlated, and what netgraph cannot see.

@@ -18,6 +18,7 @@ import { Pulse } from "./pulse.js";
 import { processesSpec, programDetail } from "./processes.js";
 import { sessionsSpec, sessionDetail } from "./vpn.js";
 import { edgesHTML, issuedHTML, editorHTML, listenersText, usersHTML, peersHTML, madeHTML } from "./edges.js";
+import { clientsHTML, issuedHTML as clientIssuedHTML, clientDetail } from "./clients.js";
 import { blockedBy, settingsHTML as dnsSettingsHTML, homeCard as dnsHomeCard } from "./dns.js";
 
 const $ = (s) => document.querySelector(s);
@@ -76,7 +77,7 @@ const areas = {
   findings: { tabs: [["findings", "Inbox"], ["anomalies", "This window"], ["incidents", "Incidents"], ["insights", "Insights"]] },
   rules: { tabs: [["policy", "Policy"], ["manage", "Blocklists and profiles"]], tools: `<button id="whatif-open" type="button" title="Test a proposed policy against observed traffic">What-if</button>` },
   wifi: { tabs: [["wifi", "Networks"], ["airspace", "Airspace"]] },
-  fleet: { tabs: [["sensors", "Sensors"], ["agents", "Agents"], ["edges", "Edges"]] },
+  fleet: { tabs: [["clients", "Clients"], ["sensors", "Sensors"], ["agents", "Agents"], ["edges", "Edges"]] },
   settings: { tabs: [["settings", "General"]] },
 };
 const areaOf = (t) => Object.keys(areas).find((a) => areas[a].tabs.some(([id]) => id === t));
@@ -93,7 +94,7 @@ function updateTitle() {
 }
 // some lists the first n items, and how many more there are.
 const some = (list, n) => list.length <= n ? list.join(", ") : `${list.slice(0, n).join(", ")} and ${list.length - n} more`;
-const plainTabs = new Set(["home", "settings", "sensors", "agents", "edges", "vpnusers", "incidents", "pulse", "passport", "links", "findings"]);
+const plainTabs = new Set(["home", "settings", "clients", "sensors", "agents", "edges", "vpnusers", "incidents", "pulse", "passport", "links", "findings"]);
 
 function loadHash() {
   const raw = location.hash.slice(1);
@@ -969,6 +970,107 @@ async function renderEdges(seq, users = state.tab === "vpnusers") {
   };
 }
 
+// --- Fleet → Clients ---------------------------------------------------------------
+
+// renderClients is Fleet → Clients (clients.js): the list for anyone; for an
+// admin, adding a client, its roles, its VPN and forgetting it. The server
+// refuses those to anyone else whatever the page shows.
+let clientsCache = { clients: [], dist: null, edges: [] };
+async function renderClients(seq) {
+  const [clients, dist, edges] = await Promise.all([track(api("clients", new URLSearchParams())), api("dist", new URLSearchParams()).catch(() => null), api("edges", new URLSearchParams()).catch(() => [])]);
+  if (seq !== refreshSeq) return;
+  clientsCache = { clients: clients || [], dist, edges: edges || [] };
+  const el = $("#clients-body");
+  const keepIssued = $("#client-issued") && !$("#client-issued").hidden ? $("#client-issued") : null;
+  el.innerHTML = clientsHTML(clientsCache.clients, dist, can("admin"));
+  if (keepIssued) $("#client-issued").replaceWith(keepIssued);
+  const said = (msg, bad = false) => { const s = $("#client-said"); if (s) { s.textContent = msg; s.classList.toggle("inline-error", bad); } };
+  el.onsubmit = async (e) => {
+    const form = e.target.closest("[data-client-add]");
+    if (!form) return;
+    e.preventDefault();
+    const f = new FormData(form);
+    const name = String(f.get("name") || "").trim();
+    const picked = f.getAll("role").map(String);
+    try {
+      const r = await send("POST", `clients/${encodeURIComponent(name)}/enrollment`, { roles: picked });
+      await renderClients(refreshSeq);
+      showClientToken(r, picked);
+      said(`Made a token for ${name}. Copy it now: it isn't shown again.`);
+    } catch (err) { said(err.message, true); }
+  };
+  el.onclick = (e) => {
+    const tr = e.target.closest("tr[data-client]");
+    if (tr) openClient(tr.dataset.client);
+  };
+}
+
+function showClientToken(r, picked) {
+  const box = $("#client-issued");
+  if (!box) return;
+  box.innerHTML = clientIssuedHTML(r, location.origin, picked);
+  const enroll = `netgraph-client enroll -server ${location.origin} -name ${r.client} -token ${r.token}`;
+  box.querySelector("[data-enroll-cmd]").textContent = enroll;
+  box.querySelector("[data-run-cmd]").textContent = `netgraph-client run -roles ${picked.join(",")}`;
+  box.querySelector("[data-copy]").dataset.copy = enroll;
+  box.hidden = false;
+}
+
+function openClient(name) {
+  const c = clientsCache.clients.find((x) => x.name === name);
+  if (!c) return;
+  $("#panel").hidden = false;
+  openTitle = name;
+  updateTitle();
+  ++entityReq;
+  state.open = `client:${name}`;
+  const body = $("#panel-body");
+  body.innerHTML = clientDetail(c, clientsCache.dist, clientsCache.edges, can("admin"));
+  const said = (msg, bad = false) => { const s = body.querySelector("[data-client-panel-said]"); if (s) { s.textContent = msg; s.classList.toggle("inline-error", bad); } };
+  const again = async () => { await renderClients(refreshSeq); openClient(name); };
+  body.onsubmit = async (e) => {
+    e.preventDefault();
+    const rolesForm = e.target.closest("[data-client-roles]");
+    const vpnForm = e.target.closest("[data-client-vpn]");
+    try {
+      if (rolesForm) {
+        await send("PUT", `clients/${encodeURIComponent(name)}`, { roles: new FormData(rolesForm).getAll("role").map(String) });
+        await again();
+        said("Saved. The machine picks it up the next time it asks, within five minutes.");
+      } else if (vpnForm) {
+        const f = new FormData(vpnForm);
+        const routes = String(f.get("routes") || "").split(",").map((x) => x.trim()).filter(Boolean);
+        const r = await send("PUT", `clients/${encodeURIComponent(name)}/vpn`, { edge: String(f.get("edge")), listener: String(f.get("listener")).trim(), endpoint: String(f.get("endpoint")).trim(), ...(routes.length ? { routes } : {}) });
+        await again();
+        said(`Connected as ${r.vpn.address}; signed version ${r.version} for ${r.vpn.edge}.`);
+      }
+    } catch (err) { said(err.message, true); }
+  };
+  body.onclick = async (e) => {
+    const b = e.target.closest("[data-client-forget], [data-client-reenroll], [data-client-vpn-clear]");
+    if (!b) return;
+    try {
+      if (b.dataset.clientForget) {
+        if (!await inputDialog({ title: `Forget ${name}?`, text: "Its credential stops working at once: what it runs stops reporting. What its sensor and agent recorded stays.", ok: "Forget", danger: true })) return;
+        await send("DELETE", `clients/${encodeURIComponent(name)}`);
+        closePanel();
+        setStatus(`Forgot ${name}.`);
+        refresh();
+      } else if (b.dataset.clientReenroll) {
+        if (!await inputDialog({ title: `Re-enroll ${name}?`, text: "Its current credential stops working until it enrolls with the new token.", ok: "Re-enroll", danger: true })) return;
+        const r = await send("POST", `clients/${encodeURIComponent(name)}/enrollment`, { roles: c.roles });
+        closePanel();
+        await renderClients(refreshSeq);
+        showClientToken(r, c.roles);
+      } else if (b.dataset.clientVpnClear) {
+        await send("DELETE", `clients/${encodeURIComponent(name)}/vpn`);
+        await again();
+        said("Disconnected: its peer is gone from the edge's next configuration.");
+      }
+    } catch (err) { said(err.message, true); }
+  };
+}
+
 // Turning it on or off reloads, from a clean address: what's on screen came through
 // the old setting, and the address bar can hold real names.
 function setPrivacy(on) {
@@ -1130,6 +1232,7 @@ async function renderTab(seq) {
     }
     if (t === "insights") return await renderInsights(seq);
     if (t === "edges" || t === "vpnusers") return await renderEdges(seq);
+    if (t === "clients") return await renderClients(seq);
     if (t === "dns") await loadDNSStatus();
     const path = tablePath[t];
     const extra = state.limits[t] ? { limit: state.limits[t] } : {};
@@ -1152,7 +1255,7 @@ async function renderTab(seq) {
     renderTable(t);
   } catch (e) {
     if (seq !== refreshSeq) return;
-    const bodies = { edges: "#edges-body", vpnusers: "#vpnusers-body", insights: "#insights-body", quality: "#quality-body", presence: "#presence-body", airspace: "#airspace-body", links: "#links-body", findings: "#findings-body", passport: "#passport-body", home: "#home-body", policy: "#policy-body", manage: "#manage-body" };
+    const bodies = { edges: "#edges-body", vpnusers: "#vpnusers-body", clients: "#clients-body", insights: "#insights-body", quality: "#quality-body", presence: "#presence-body", airspace: "#airspace-body", links: "#links-body", findings: "#findings-body", passport: "#passport-body", home: "#home-body", policy: "#policy-body", manage: "#manage-body" };
     showRefreshError(bodies[t] ? $(bodies[t]) : tableErrorBox(t), e);
   }
 }
@@ -3646,7 +3749,7 @@ function filterSuggest() {
 function commands() {
   const go = [["Home", "home", "1"], ["Map", "map", "2"], ["Devices", "devices", "3"], ["Activity", "activity", "4"], ["Findings", "findings", "5"], ["Wi-Fi", "wifi", "6"], ["Settings", "settings", "7"]]
     .map(([label, area, key]) => ({ label: `Go to ${label}`, key, run: () => selectArea(area) }));
-  const views = [["Connections", "flows"], ["Destinations", "destinations"], ["DNS", "dns"], ["Facts", "facts"], ["Pulse", "pulse"], ["Presence", "presence"], ["Devices to confirm", "links"], ["Internet quality", "quality"], ["Wi-Fi airspace", "airspace"], ["Findings inbox", "findings"], ["Anomalies in this window", "anomalies"], ["Incidents", "incidents"], ["Insights", "insights"], ["Policy builder", "policy"], ["Blocklists and profiles", "manage"], ["Programs", "processes"], ["Sensors", "sensors"], ["Host agents", "agents"], ["Edges", "edges"], ["VPN sessions", "sessions"], ["VPN users", "vpnusers"]]
+  const views = [["Connections", "flows"], ["Destinations", "destinations"], ["DNS", "dns"], ["Facts", "facts"], ["Pulse", "pulse"], ["Presence", "presence"], ["Devices to confirm", "links"], ["Internet quality", "quality"], ["Wi-Fi airspace", "airspace"], ["Findings inbox", "findings"], ["Anomalies in this window", "anomalies"], ["Incidents", "incidents"], ["Insights", "insights"], ["Policy builder", "policy"], ["Blocklists and profiles", "manage"], ["Programs", "processes"], ["Clients", "clients"], ["Sensors", "sensors"], ["Host agents", "agents"], ["Edges", "edges"], ["VPN sessions", "sessions"], ["VPN users", "vpnusers"]]
     .map(([label, t]) => ({ label: `Go to ${label}`, run: () => selectTab(t) }));
   const onMap = (f) => () => { if (state.tab !== "graph") selectTab("graph"); f(); };
   return [
@@ -3664,7 +3767,7 @@ function commands() {
     { label: privacy.on ? "Turn off privacy mode" : "Turn on privacy mode", run: () => setPrivacy(!privacy.on) },
     { label: "Toggle dark mode", run: () => setTheme(theme() === "dark" ? "light" : "dark") },
     { label: "Save this view", run: saveCurrentView },
-    { label: "Add a sensor", run: () => selectTab("settings") },
+    { label: "Add a client: a sensor, an agent, an edge or a VPN", run: () => selectTab("clients") },
     ...savedViews().map((v) => ({ label: `Open view: ${v.name}`, run: () => openView(v) })),
   ];
 }

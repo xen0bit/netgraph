@@ -1,0 +1,137 @@
+# Clients: one loader for every machine
+
+`netgraph-client` is a small program you install once on each machine that
+reports to a netgraph server: a router, a server, a laptop. Enrolled with the
+server, it asks what to run there and runs it:
+
+| Role | Runs | Where |
+|---|---|---|
+| `sensor` | `netgraph-sensor`: captures traffic | Linux (routers included: MIPS, ARMv5) |
+| `agent` | `netgraph-agent`: names the program behind each connection | Linux, macOS, Windows |
+| `edge` | `netgraph-edge`: the VPN listeners signed under Fleet → Edges | Linux |
+| `vpn` | `veepin`: connects the machine through an edge's WireGuard listener | Linux, macOS |
+
+When the server is upgraded, its clients follow: they run the release the
+server offers, and a new release that doesn't stay up is put back by itself.
+The standalone binaries, with the shared ingest and agent tokens, keep working:
+nothing has to move to clients.
+
+## What the server can and can't do to a machine
+
+Two limits, one on each side, and neither is the server's to lift:
+
+- **Only what the release key signed.** Each release has a manifest
+  (`release.json`) of every archive's name and SHA-256, signed in CI with the
+  project's release key. Its public half is built into `netgraph` and
+  `netgraph-client`. The server keeps releases and chooses which one its
+  clients run, but every archive is checked against the signed manifest
+  before it runs. A server that's been taken over can offer an old signed
+  release, but can't give a machine a binary of its own. A client also refuses
+  a release older than the one it runs.
+- **Only the roles the machine allows.** `netgraph-client run -roles
+  sensor,agent` is the machine's own list. The server may ask for fewer roles
+  (Fleet → Clients), never more. This matters most for `vpn`, which changes the
+  machine's routes, and for an agent's `-enforce`, which the server can't turn
+  on: extra flags for a role are the machine's (`-agent-flags`), not the
+  server's.
+
+What the server sends otherwise is data: which roles, which release, and for
+`vpn`, the WireGuard peer it made. Nothing in it names a command or a path.
+
+## Adding a machine
+
+1. On the server, run with a store of releases, and fetch the release it was
+   built from:
+
+   ```sh
+   netgraph serve … -dist-dir /var/lib/netgraph/dist
+   netgraph dist fetch -version v0.3.0 -dir /var/lib/netgraph/dist
+   ```
+
+   `fetch` checks the manifest's signature and every archive's SHA-256, and
+   keeps only the archives clients run. For a server with no way out, `netgraph
+   dist import -dir /var/lib/netgraph/dist ./v0.3.0/` takes the same files from
+   a directory (`release.json`, `release.json.sig` and the archives, as the
+   GitHub release has them), checked the same way.
+
+2. Under **Fleet → Clients**, an admin adds the machine with its roles. The page
+   shows a one-time token, good for a day, and the two commands to run.
+
+3. On the machine, with `netgraph-client` from the release or its package:
+
+   ```sh
+   netgraph-client enroll -server https://netgraph.example:8443 -name living-room-router -token …
+   netgraph-client run -roles sensor -sensor-flags "-iface br-lan"
+   ```
+
+   `enroll` spends the token for the machine's own credential, kept in
+   `-state-dir` (`/var/lib/netgraph-client` on Linux, mode 0600). `run` should
+   be a service: the deb, rpm and apk packages install one
+   (`netgraph-client.service`), which reads `/etc/netgraph/client.conf`:
+   `NETGRAPH_CLIENT_ROLES=sensor` and `NETGRAPH_CLIENT_SENSOR_FLAGS=-iface
+   br-lan`, the environment's names for `-roles` and `-sensor-flags`.
+
+Clients need authentication: a server under `-no-auth` refuses to enroll any.
+Behind a private CA, give `enroll` the `-ca-file`; `run` uses the one it kept.
+
+## How a client runs
+
+Every five minutes, and at start, the client reports what it runs and what it
+allows, and the server answers with its roles and the release to run them
+from. For each role the client:
+
+- fetches the archive for its own platform (an ARMv5 router gets the v5 build)
+  from the server;
+- checks it against the signed manifest;
+- runs the binary.
+
+On Linux, binaries run from memory (a sealed `memfd`): a sensor run by the
+client still writes nothing to a router's flash, apart from the client's
+credential. On macOS and Windows, they're kept in `-state-dir/bin` while they
+run.
+
+Each role runs as this client: it reports under the client's name, with the
+client's credential, passed in the environment, never on a command line. A
+sensor or an agent can't report as another machine, and forgetting the client
+revokes the credential at once.
+
+A new release replaces the old one role by role. If it exits within a minute,
+the client puts the previous release back and doesn't try that one again
+until it restarts. A role that stops later is restarted.
+
+## The VPN role
+
+A client allowed `vpn` makes its own WireGuard key and reports only the public
+half. In its panel under Fleet → Clients, an admin connects it through an edge's
+WireGuard listener. The server makes a peer for the client's key, gives it the
+next free address, and signs it into the edge's configuration. The client
+writes a WireGuard config with its private key, which never leaves the
+machine, and runs `veepin connect wireguard`.
+
+The connection routes only the listener's subnet, or the routes the admin
+named: it's never full-tunnel unless the routes say `0.0.0.0/0`. Its sessions
+show under VPN → Sessions like any other peer's. Forgetting the client removes
+its peer from the edge.
+
+## Releases and the release key
+
+CI signs each release after goreleaser builds it, with `netgraph release sign`,
+and attaches `release.json` and `release.json.sig` to the GitHub release. The
+private key is the `NETGRAPH_RELEASE_KEY` secret and is never on a server.
+
+- `netgraph release verify -dir DIR` checks a downloaded release.
+- `netgraph release keygen -out FILE` makes a new key. To rotate keys, build
+  the new public key in alongside the old one (`internal/release/key.go`)
+  before any release is signed with it.
+
+## On the server
+
+| | |
+|---|---|
+| `serve -dist-dir DIR` | where releases are kept; without it, clients enroll but have nothing to run |
+| `netgraph dist fetch -version V` | download and check release V |
+| `netgraph dist import -dir DIR SRC` | the same, from files carried in |
+| `netgraph dist list` | the releases kept |
+
+The server offers its own version if it has it, and otherwise the newest it
+keeps. Fleet → Clients says which, and which machines are on another.

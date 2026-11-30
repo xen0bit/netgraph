@@ -1,0 +1,155 @@
+// netgraph-client is a small loader: enrolled once with a server, it asks that
+// server what to run (a sensor, a host agent, an edge, a VPN connection),
+// fetches the binaries from the release the server offers, checks them
+// against the release key built in here, and runs and supervises them.
+//
+// What it runs is bounded twice. The server can choose only among releases the
+// release key signed, never a binary of its own; and only roles this machine
+// allows with -roles, never more. On Linux a binary runs from memory
+// (memfd), so a sensor under it still writes nothing but its credential.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/xen0bit/netgraph/internal/buildinfo"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "enroll":
+		err = runEnroll(os.Args[2:])
+	case "run":
+		err = runRun(os.Args[2:])
+	case "version", "-version", "--version":
+		fmt.Println(buildinfo.String("netgraph-client"))
+	case "-h", "-help", "--help", "help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "netgraph-client: unknown command %q\n\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "netgraph-client:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `usage: netgraph-client <command> [flags]
+
+commands:
+  enroll   spend a one-time token from the server for this machine's credential
+  run      run what the server asks of this machine, within -roles
+  version  print the version
+
+Fleet → Add a client, in the server's web UI, shows the command for a machine.
+`)
+}
+
+// runEnroll spends the enrollment token and keeps what run needs: the
+// server, this machine's name, and its credential.
+func runEnroll(args []string) error {
+	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	server := fs.String("server", "", "the netgraph server's URL")
+	name := fs.String("name", hostname(), "this machine's name, as the server enrolled it")
+	token := fs.String("token", "", "the one-time enrollment token (or -token-file, or $NETGRAPH_ENROLL_TOKEN)")
+	tokenFile := fs.String("token-file", "", "a file holding the enrollment token")
+	stateDir := fs.String("state-dir", defaultStateDir(), "where the credential is kept (mode 0700)")
+	caFile := fs.String("ca-file", "", "PEM CA bundle to verify the server's certificate")
+	insecure := fs.Bool("insecure-skip-verify", false, "don't verify the server's certificate (testing only)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	tok := strings.TrimSpace(*token)
+	if tok == "" && *tokenFile != "" {
+		b, err := os.ReadFile(*tokenFile)
+		if err != nil {
+			return err
+		}
+		tok = strings.TrimSpace(string(b))
+	}
+	if tok == "" {
+		tok = strings.TrimSpace(os.Getenv("NETGRAPH_ENROLL_TOKEN"))
+	}
+	if *server == "" || tok == "" {
+		return errors.New("-server and an enrollment token are required")
+	}
+	c, err := newConn(*server, *caFile, *insecure)
+	if err != nil {
+		return err
+	}
+	cred, err := c.enroll(context.Background(), *name, tok)
+	if err != nil {
+		return err
+	}
+	st := state{Dir: *stateDir, Server: strings.TrimRight(*server, "/"), Name: *name, CAFile: *caFile, Insecure: *insecure, Credential: cred}
+	if err := st.save(); err != nil {
+		return err
+	}
+	fmt.Printf("enrolled %s with %s; state in %s. Start: netgraph-client run -roles <roles>\n", *name, st.Server, *stateDir)
+	return nil
+}
+
+func runRun(args []string) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	stateDir := fs.String("state-dir", defaultStateDir(), "where enroll kept the credential")
+	roles := fs.String("roles", os.Getenv("NETGRAPH_CLIENT_ROLES"), "the roles this machine allows: sensor, agent, edge, vpn (comma-separated). The server may ask for fewer, never more; $NETGRAPH_CLIENT_ROLES")
+	logLevel := fs.String("log-level", "info", "debug, info, warn or error")
+	var extra roleFlags
+	for _, r := range allRoles {
+		env := "NETGRAPH_CLIENT_" + strings.ToUpper(r) + "_FLAGS"
+		v := extra.of(r)
+		_ = v.Set(os.Getenv(env))
+		fs.Var(v, r+"-flags", "extra flags for the "+r+" role's binary, as one string; $"+env)
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	allowed, err := parseRoles(*roles)
+	if err != nil {
+		return err
+	}
+	if len(allowed) == 0 {
+		return errors.New("-roles is required: the roles this machine allows the server to run")
+	}
+	var lvl slog.Level
+	if err := lvl.UnmarshalText([]byte(*logLevel)); err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+	st, err := loadState(*stateDir)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	c, err := newConn(st.Server, st.CAFile, st.Insecure)
+	if err != nil {
+		return err
+	}
+	sup := &supervisor{log: log, conn: c, state: st, allowed: allowed, extra: extra}
+	return sup.run(ctx)
+}
+
+func hostname() string {
+	h, _ := os.Hostname()
+	return h
+}

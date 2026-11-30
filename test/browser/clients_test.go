@@ -1,0 +1,71 @@
+//go:build browser
+
+package browser
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/chromedp/chromedp"
+)
+
+// Fleet → Clients: an admin adds a machine with its roles, and sees its token
+// and the commands to use it, once. The machine spends the token; the list
+// shows it; its panel changes its roles, and forgets it. Names are whatever
+// a person or a machine chose, so they're text.
+func TestClientsTab(t *testing.T) {
+	tok := filepath.Join(t.TempDir(), "ingest.token")
+	if err := os.WriteFile(tok, []byte("clients-ingest-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	url := startServer(t, "-token-file", tok)
+	s := openAt(t, url, "tab=clients", "")
+	s.waitFor("Clients under Fleet", `!document.querySelector("#view-clients").hidden && document.querySelector('.tabs [data-area="fleet"]').getAttribute("aria-selected") === "true"`)
+	s.waitFor("the add form", `!!document.querySelector("[data-client-add] input[name=name]")`)
+	s.eval(`(() => { const f = document.querySelector("[data-client-add]"); f.name.value = "router-1";
+		f.querySelector('input[value="agent"]').checked = true; f.requestSubmit(); return true; })()`, nil)
+	s.waitFor("the token and commands, once", `(() => { const b = document.querySelector("#client-issued"); return !!b && !b.hidden &&
+		b.querySelector("[data-enroll-cmd]").textContent.includes("netgraph-client enroll -server `+url+` -name router-1 -token ") &&
+		b.querySelector("[data-run-cmd]").textContent === "netgraph-client run -roles sensor,agent"; })()`)
+	s.waitFor("router-1 awaiting enrollment", `[...document.querySelectorAll("table.clients tr")].some((r) => r.textContent.includes("router-1") && r.textContent.includes("Awaiting enrollment"))`)
+
+	// The machine spends the token.
+	var cmd string
+	s.eval(`document.querySelector("[data-enroll-cmd]").textContent`, &cmd)
+	token := cmd[strings.LastIndex(cmd, " ")+1:]
+	body, _ := json.Marshal(map[string]string{"client": "router-1", "token": token})
+	resp, err := http.Post(url+"/api/v1/client/enroll", "application/json", bytes.NewReader(body))
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("enroll: %v %v", resp, err)
+	}
+	resp.Body.Close()
+	s.eval(`document.querySelector("#refresh").click()`, nil)
+	s.waitFor("enrolled", `[...document.querySelectorAll("table.clients tr")].some((r) => r.textContent.includes("router-1") && r.textContent.includes("Enrolled, not yet run"))`)
+
+	s.eval(`[...document.querySelectorAll("table.clients tr[data-client]")].find((r) => r.textContent.includes("router-1")).click()`, nil)
+	s.waitFor("its panel", `!!document.querySelector('#panel-body [data-client-roles="router-1"]')`)
+	s.eval(`(() => { const f = document.querySelector('#panel-body [data-client-roles="router-1"]');
+		f.querySelector('input[value="agent"]').checked = false; f.requestSubmit(); return true; })()`, nil)
+	s.waitFor("saved", `document.querySelector("#panel-body [data-client-panel-said]")?.textContent.startsWith("Saved")`)
+	s.waitFor("one role left", `[...document.querySelectorAll("table.clients tr")].some((r) => r.textContent.includes("router-1") && !r.textContent.includes("Host agent"))`)
+
+	s.eval(`document.querySelector("[data-client-forget]").click()`, nil)
+	s.waitFor("the confirmation", `document.querySelector("#input-dialog").open`)
+	s.eval(`document.querySelector("#input-dialog-ok").click()`, nil)
+	s.waitFor("it gone", `![...document.querySelectorAll("table.clients tr")].some((r) => r.textContent.includes("router-1"))`)
+
+	var injected bool
+	s.run(chromedp.Evaluate(`(async () => { const m = await import("/js/clients.js"); const bad = "<img src=x onerror=window.pwned=1>";
+		const box = document.createElement("div");
+		box.innerHTML = m.clientsHTML([{name: bad, roles: [bad], os: bad, arch: bad, version: bad, allowed: [bad], running: {[bad]: bad}, last_seen: new Date().toISOString(), vpn: {edge: bad, listener: bad, address: bad}}], {enabled: true, offer: bad, server: bad}, true)
+			+ m.clientDetail({name: bad, roles: ["vpn"], vpn_key: bad, allowed: [], running: {}}, {offer: bad}, [{name: bad}], true);
+		return !!box.querySelector("img"); })()`, &injected, awaitPromise))
+	if injected {
+		t.Error("a client's own words became markup")
+	}
+}

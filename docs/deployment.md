@@ -6,6 +6,12 @@ the network and posts what it sees to the server. Sensors keep nothing on
 disk. Optional **host agents** on laptops and servers name the program
 behind each connection a sensor saw ([below](#host-agents)).
 
+The simplest way to put any of them on a machine is **netgraph-client**: install
+it once, enroll it with a token from Fleet → Clients, and it runs the sensor,
+agent, edge or VPN connection the server asks for, from signed releases the
+server keeps, and follows the server's upgrades ([clients.md](clients.md)). The
+sections below install each binary on its own, which still works.
+
 ```
  router                                   server
  ┌──────────────────────┐   HTTP(S) POST   ┌───────────────────────────────┐
@@ -733,7 +739,10 @@ start.
 
 Sensors report their version. One older than the server gets an `Upgrade`
 prompt in Fleet → Sensors saying what to install; netgraph never changes
-software on a router itself. Sensors ask for settings every minute
+software on a standalone sensor. Run by [netgraph-client](clients.md), it
+follows the server: `netgraph dist fetch -version` the new server's release,
+and clients move to it, each checking the release's signature, and putting the
+old one back by itself if the new one doesn't stay up. Sensors ask for settings every minute
 (`-remote-config`, on by default; `-remote-config=false` ignores them).
 
 A restart is not needed for tokens, Wi-Fi keys or the ASN table: `SIGHUP`
