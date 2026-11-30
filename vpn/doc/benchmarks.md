@@ -56,165 +56,165 @@ absolute.
 <!-- livingreadme:benchmark:start -->
 | Package | Benchmark | ns/op | Throughput | Allocs/op |
 |---------|-----------|------:|-----------:|----------:|
-| `dataplane` | `BenchmarkPumpInbound/1400B` | 537.7 | 2603.5 MB/s | 0 |
-|  | `BenchmarkPumpInbound/576B` | 350.5 | 1643.5 MB/s | 0 |
-|  | `BenchmarkPumpInbound/64B` | 251.2 | 254.8 MB/s | 0 |
-|  | `BenchmarkPumpOutbound/1400B` | 565.8 | 2474.4 MB/s | 0 |
-|  | `BenchmarkPumpOutbound/576B` | 355.2 | 1621.5 MB/s | 0 |
-|  | `BenchmarkPumpOutbound/64B` | 247.9 | 258.2 MB/s | 0 |
-|  | `BenchmarkUDPRecvBatch/batch-16` | 9220 | 2429.5 MB/s | 32 |
-|  | `BenchmarkUDPRecvBatch/batch-256` | 140363 | 2553.4 MB/s | 512 |
-|  | `BenchmarkUDPRecvBatch/batch-64` | 35292 | 2538.8 MB/s | 128 |
-|  | `BenchmarkUDPRecvBatch/batch-8` | 4834 | 2316.9 MB/s | 16 |
-|  | `BenchmarkUDPRecvSingle` | 617.3 | 2267.8 MB/s | 0 |
-|  | `BenchmarkUDPSendBatch/batch-16` | 46715 | 479.5 MB/s | 0 |
-|  | `BenchmarkUDPSendBatch/batch-256` | 731098 | 490.2 MB/s | 0 |
-|  | `BenchmarkUDPSendBatch/batch-64` | 181528 | 493.6 MB/s | 0 |
-|  | `BenchmarkUDPSendBatch/batch-8` | 23995 | 466.8 MB/s | 0 |
-|  | `BenchmarkUDPSendSingle` | 6095 | 229.7 MB/s | 0 |
-| `internal/anyconnect` | `BenchmarkCSTPMarshal/1400` | 243.1 | 5757.9 MB/s | 1 |
-|  | `BenchmarkCSTPMarshal/576` | 156.1 | 3690 MB/s | 1 |
-|  | `BenchmarkCSTPMarshal/64` | 28.4 | 2250.6 MB/s | 1 |
-|  | `BenchmarkCSTPParseHeader` | 2.6 | — | 0 |
-| `internal/cisco` | `BenchmarkDecapsulate/1400` | 2076 | 674.2 MB/s | 0 |
-|  | `BenchmarkDecapsulate/576` | 1013 | 568.7 MB/s | 0 |
-|  | `BenchmarkDecapsulate/64` | 349.4 | 183.2 MB/s | 0 |
-|  | `BenchmarkEncapsulate/1400` | 3158 | 443.3 MB/s | 1 |
-|  | `BenchmarkEncapsulate/576` | 1496 | 384.9 MB/s | 1 |
-|  | `BenchmarkEncapsulate/64` | 471.2 | 135.8 MB/s | 1 |
-| `internal/cryptoutil` | `BenchmarkAEADSeal/AES256-GCM` | 452.6 | 3093.4 MB/s | 0 |
-|  | `BenchmarkAEADSeal/ChaCha20-Poly1305` | 912.6 | 1534 MB/s | 0 |
-|  | `BenchmarkCipherSeal/AES128-GCM` | 757.7 | 337.9 MB/s | 7 |
-|  | `BenchmarkCipherSeal/AES256-GCM` | 790 | 324.1 MB/s | 7 |
-|  | `BenchmarkDHComputeSecret/Curve25519` | 43726 | — | 3 |
-|  | `BenchmarkDHComputeSecret/ECP-256` | 57954 | — | 9 |
-|  | `BenchmarkDHComputeSecret/ECP-384` | 433842 | — | 15 |
-|  | `BenchmarkDHComputeSecret/MODP-2048` | 3165238 | — | 25 |
-|  | `BenchmarkDHGenerate/Curve25519` | 44316 | — | 7 |
-|  | `BenchmarkDHGenerate/ECP-256` | 15033 | — | 9 |
-|  | `BenchmarkDHGenerate/ECP-384` | 127264 | — | 12 |
-|  | `BenchmarkDHGenerate/MODP-2048` | 3192777 | — | 32 |
-|  | `BenchmarkPRFPlus/SHA1` | 2530 | — | 11 |
-|  | `BenchmarkPRFPlus/SHA256` | 1475 | — | 10 |
-|  | `BenchmarkPRFPlus/SHA512` | 2640 | — | 10 |
-| `internal/dtls` | `BenchmarkRecordOpen/1400` | 380.7 | 3677.4 MB/s | 0 |
-|  | `BenchmarkRecordOpen/576` | 187.3 | 3075.9 MB/s | 0 |
-|  | `BenchmarkRecordOpen/64` | 90.8 | 705.2 MB/s | 0 |
-|  | `BenchmarkRecordSeal/1400` | 698.1 | 2005.5 MB/s | 1 |
-|  | `BenchmarkRecordSeal/576` | 340.3 | 1692.4 MB/s | 1 |
-|  | `BenchmarkRecordSeal/64` | 138 | 463.7 MB/s | 1 |
-| `internal/fortinet` | `BenchmarkEncodeFrame/1400` | 244.5 | 5726.9 MB/s | 1 |
-|  | `BenchmarkEncodeFrame/576` | 168.1 | 3426.1 MB/s | 1 |
-|  | `BenchmarkEncodeFrame/64` | 27.5 | 2324.8 MB/s | 1 |
-|  | `BenchmarkParseFrame` | 2.7 | — | 0 |
-| `internal/gp` | `BenchmarkEncodeFrame/1400` | 356.7 | 3925.3 MB/s | 1 |
-|  | `BenchmarkEncodeFrame/576` | 154.3 | 3732.1 MB/s | 1 |
-|  | `BenchmarkEncodeFrame/64` | 26.9 | 2378.3 MB/s | 1 |
-|  | `BenchmarkParseFrame/1400` | 1.2 | 1152154.9 MB/s | 0 |
-|  | `BenchmarkParseFrame/576` | 1.2 | 479927.7 MB/s | 0 |
-|  | `BenchmarkParseFrame/64` | 1.2 | 53909.7 MB/s | 0 |
-| `internal/ikev1` | `BenchmarkDerivePhase1` | 3135 | — | 31 |
-|  | `BenchmarkFullHandshakePSK` | 12869555 | — | 661 |
-|  | `BenchmarkHashI` | 1077 | — | 7 |
-|  | `BenchmarkPhase1CBC/decrypt` | 365 | — | 3 |
-|  | `BenchmarkPhase1CBC/encrypt` | 368.2 | — | 3 |
-|  | `BenchmarkQuickModeKeymat` | 1260 | — | 16 |
-| `internal/ikev2/eap` | `BenchmarkDeriveMSK` | 778.4 | — | 5 |
-|  | `BenchmarkFullMSCHAPv2Auth` | 10112 | — | 53 |
-|  | `BenchmarkGenerateNTResponse` | 3407 | — | 11 |
-|  | `BenchmarkNTPasswordHash` | 199.3 | — | 2 |
-| `internal/ikev2/esp` | `BenchmarkESPDecapParallel` | 168.4 | 8311.1 MB/s | 0 |
-|  | `BenchmarkESPDecapsulate/AES128-GCM/1400B` | 385.6 | 3630.9 MB/s | 0 |
-|  | `BenchmarkESPDecapsulate/AES128-GCM/576B` | 223.3 | 2579.7 MB/s | 0 |
-|  | `BenchmarkESPDecapsulate/AES128-GCM/64B` | 135.8 | 471.3 MB/s | 0 |
-|  | `BenchmarkESPDecapsulate/AES256-CBC-SHA256/1400B` | 2061 | 679.3 MB/s | 0 |
-|  | `BenchmarkESPDecapsulate/AES256-CBC-SHA256/576B` | 998.9 | 576.6 MB/s | 0 |
-|  | `BenchmarkESPDecapsulate/AES256-CBC-SHA256/64B` | 332.1 | 192.7 MB/s | 0 |
-|  | `BenchmarkESPDecapsulate/AES256-GCM/1400B` | 439.1 | 3188.5 MB/s | 0 |
-|  | `BenchmarkESPDecapsulate/AES256-GCM/576B` | 250.5 | 2299.7 MB/s | 0 |
-|  | `BenchmarkESPDecapsulate/AES256-GCM/64B` | 150.8 | 424.3 MB/s | 0 |
-|  | `BenchmarkESPEncapsulate/AES128-GCM/1400B` | 746.5 | 1875.4 MB/s | 1 |
-|  | `BenchmarkESPEncapsulate/AES128-GCM/576B` | 382.9 | 1504.5 MB/s | 1 |
-|  | `BenchmarkESPEncapsulate/AES128-GCM/64B` | 197.7 | 323.8 MB/s | 1 |
-|  | `BenchmarkESPEncapsulate/AES256-CBC-SHA256/1400B` | 3144 | 445.3 MB/s | 1 |
-|  | `BenchmarkESPEncapsulate/AES256-CBC-SHA256/576B` | 1489 | 386.8 MB/s | 1 |
-|  | `BenchmarkESPEncapsulate/AES256-CBC-SHA256/64B` | 470.9 | 135.9 MB/s | 1 |
-|  | `BenchmarkESPEncapsulate/AES256-GCM/1400B` | 808.5 | 1731.7 MB/s | 1 |
-|  | `BenchmarkESPEncapsulate/AES256-GCM/576B` | 413.5 | 1393 MB/s | 1 |
-|  | `BenchmarkESPEncapsulate/AES256-GCM/64B` | 218 | 293.5 MB/s | 1 |
-|  | `BenchmarkESPRoundTrip/AES256-GCM/1400B` | 1227 | 1141.2 MB/s | 1 |
-|  | `BenchmarkESPRoundTrip/AES256-GCM/576B` | 653.4 | 881.5 MB/s | 1 |
-|  | `BenchmarkESPRoundTrip/AES256-GCM/64B` | 360.3 | 177.6 MB/s | 1 |
-| `internal/ikev2/ike` | `BenchmarkDeriveChildKeys` | 1322 | — | 12 |
-|  | `BenchmarkDeriveIKEKeys` | 2436 | — | 19 |
-|  | `BenchmarkFullHandshakePSK` | 298721 | — | 492 |
-|  | `BenchmarkSKOpen` | 570.4 | 103.4 MB/s | 5 |
-|  | `BenchmarkSKSeal` | 805.9 | 73.2 MB/s | 10 |
-|  | `BenchmarkTCPReaderNext/1400` | 25.3 | 55400.8 MB/s | 0 |
-|  | `BenchmarkTCPReaderNext/576` | 18.7 | 30760.2 MB/s | 0 |
-|  | `BenchmarkTCPReaderNext/64` | 10.5 | 6102.2 MB/s | 0 |
-|  | `BenchmarkTCPStreamWriteESP/1400` | 31.5 | 44456.9 MB/s | 0 |
-|  | `BenchmarkTCPStreamWriteESP/576` | 27.3 | 21078.7 MB/s | 0 |
-|  | `BenchmarkTCPStreamWriteESP/64` | 21.8 | 2932.6 MB/s | 0 |
-| `internal/ikev2/payload` | `BenchmarkBuildMessage` | 524.6 | — | 17 |
-|  | `BenchmarkMarshalParseSA` | 291.8 | — | 12 |
-|  | `BenchmarkMarshalParseTS` | 142.8 | — | 7 |
-|  | `BenchmarkParseMessage` | 198.7 | 1006.7 MB/s | 4 |
-| `internal/l2tp` | `BenchmarkMarshalData/1400` | 248.9 | 5624.8 MB/s | 1 |
-|  | `BenchmarkMarshalData/576` | 159.6 | 3609.1 MB/s | 1 |
-|  | `BenchmarkMarshalData/64` | 26.9 | 2382.6 MB/s | 1 |
-| `internal/l2tpv3` | `BenchmarkDecodeData/1400` | 9.1 | 153722.5 MB/s | 0 |
-|  | `BenchmarkDecodeData/576` | 9.1 | 63029.3 MB/s | 0 |
-|  | `BenchmarkDecodeData/64` | 9.1 | 7054.9 MB/s | 0 |
-|  | `BenchmarkEncodeData/1400` | 20.6 | 68141.9 MB/s | 0 |
-|  | `BenchmarkEncodeData/576` | 14 | 41209.4 MB/s | 0 |
-|  | `BenchmarkEncodeData/64` | 9.2 | 6920 MB/s | 0 |
-|  | `BenchmarkSessionIDDemux` | 0.3 | — | 0 |
-| `internal/masque` | `BenchmarkDatagramReceive` | 307.4 | 4554.3 MB/s | 3 |
-|  | `BenchmarkDatagramReceiveReused` | 46.2 | 30321.7 MB/s | 0 |
-|  | `BenchmarkDatagramSend` | 578.5 | 2420.2 MB/s | 4 |
-|  | `BenchmarkDatagramSendReused` | 21.5 | 65079.5 MB/s | 0 |
-| `internal/nebula` | `BenchmarkNebulaDecrypt/aesgcm/1400` | 530.9 | 2637.2 MB/s | 0 |
-|  | `BenchmarkNebulaDecrypt/aesgcm/576` | 292.3 | 1970.8 MB/s | 0 |
-|  | `BenchmarkNebulaDecrypt/aesgcm/64` | 176.7 | 362.2 MB/s | 0 |
-|  | `BenchmarkNebulaDecrypt/chachapoly/1400` | 1010 | 1385.8 MB/s | 0 |
-|  | `BenchmarkNebulaDecrypt/chachapoly/576` | 653.4 | 881.5 MB/s | 0 |
-|  | `BenchmarkNebulaDecrypt/chachapoly/64` | 271.2 | 235.9 MB/s | 0 |
-|  | `BenchmarkNebulaEncrypt/aesgcm/1400` | 774.5 | 1807.7 MB/s | 1 |
-|  | `BenchmarkNebulaEncrypt/aesgcm/576` | 366.6 | 1571.3 MB/s | 1 |
-|  | `BenchmarkNebulaEncrypt/aesgcm/64` | 162.7 | 393.5 MB/s | 1 |
-|  | `BenchmarkNebulaEncrypt/chachapoly/1400` | 1232 | 1136.5 MB/s | 1 |
-|  | `BenchmarkNebulaEncrypt/chachapoly/576` | 565.2 | 1019.2 MB/s | 1 |
-|  | `BenchmarkNebulaEncrypt/chachapoly/64` | 233.6 | 274 MB/s | 1 |
-| `internal/openvpn/data` | `BenchmarkOpen/1400B` | 458.3 | 3054.9 MB/s | 0 |
-|  | `BenchmarkOpen/576B` | 239.9 | 2400.6 MB/s | 0 |
-|  | `BenchmarkOpen/64B` | 127.4 | 502.5 MB/s | 0 |
-|  | `BenchmarkSeal/1400B` | 777.6 | 1800.5 MB/s | 1 |
-|  | `BenchmarkSeal/576B` | 369.5 | 1558.8 MB/s | 1 |
-|  | `BenchmarkSeal/64B` | 160.3 | 399.4 MB/s | 1 |
-| `internal/pulse` | `BenchmarkEncodeData/1400` | 347.8 | 4025.4 MB/s | 1 |
-|  | `BenchmarkEncodeData/576` | 152.7 | 3771 MB/s | 1 |
-|  | `BenchmarkEncodeData/64` | 26.2 | 2444.6 MB/s | 1 |
-|  | `BenchmarkParseMessage/1400` | 0.8 | 1766376.1 MB/s | 0 |
-|  | `BenchmarkParseMessage/576` | 0.8 | 709681.3 MB/s | 0 |
-|  | `BenchmarkParseMessage/64` | 0.8 | 81754.2 MB/s | 0 |
-| `internal/softether` | `BenchmarkDecodeSmall` | 289.8 | — | 10 |
-|  | `BenchmarkEncodeSmall` | 79 | — | 1 |
-| `internal/sshtun` | `BenchmarkDecode` | 0.3 | — | 0 |
-|  | `BenchmarkEncode/1400` | 254.7 | 5497 MB/s | 1 |
-|  | `BenchmarkEncode/576` | 152.5 | 3776.1 MB/s | 1 |
-|  | `BenchmarkEncode/64` | 26.2 | 2442.1 MB/s | 1 |
-| `internal/sstp/wire` | `BenchmarkEncodeData/1400` | 263.5 | 5313.4 MB/s | 1 |
-|  | `BenchmarkEncodeData/576` | 157.1 | 3667.2 MB/s | 1 |
-|  | `BenchmarkEncodeData/64` | 26.1 | 2447.9 MB/s | 1 |
-| `internal/wireguard/transport` | `BenchmarkOpen/1400B` | 908.5 | 1541 MB/s | 0 |
-|  | `BenchmarkOpen/576B` | 586 | 983 MB/s | 0 |
-|  | `BenchmarkOpen/64B` | 211.7 | 302.2 MB/s | 0 |
-|  | `BenchmarkSeal/1400B` | 1196 | 1170.8 MB/s | 1 |
-|  | `BenchmarkSeal/576B` | 561.5 | 1025.8 MB/s | 1 |
-|  | `BenchmarkSeal/64B` | 227.3 | 281.6 MB/s | 1 |
+| `dataplane` | `BenchmarkPumpInbound/1400B` | 407.9 | 3432.3 MB/s | 0 |
+|  | `BenchmarkPumpInbound/576B` | 261.6 | 2201.9 MB/s | 0 |
+|  | `BenchmarkPumpInbound/64B` | 190.9 | 335.2 MB/s | 0 |
+|  | `BenchmarkPumpOutbound/1400B` | 428.4 | 3267.7 MB/s | 0 |
+|  | `BenchmarkPumpOutbound/576B` | 270.7 | 2127.8 MB/s | 0 |
+|  | `BenchmarkPumpOutbound/64B` | 190.1 | 336.6 MB/s | 0 |
+|  | `BenchmarkUDPRecvBatch/batch-16` | 12638 | 1772.5 MB/s | 32 |
+|  | `BenchmarkUDPRecvBatch/batch-256` | 193348 | 1853.7 MB/s | 512 |
+|  | `BenchmarkUDPRecvBatch/batch-64` | 48116 | 1862.2 MB/s | 128 |
+|  | `BenchmarkUDPRecvBatch/batch-8` | 6700 | 1671.6 MB/s | 16 |
+|  | `BenchmarkUDPRecvSingle` | 972.2 | 1440 MB/s | 0 |
+|  | `BenchmarkUDPSendBatch/batch-16` | 71002 | 315.5 MB/s | 0 |
+|  | `BenchmarkUDPSendBatch/batch-256` | 1130038 | 317.2 MB/s | 0 |
+|  | `BenchmarkUDPSendBatch/batch-64` | 291763 | 307.1 MB/s | 0 |
+|  | `BenchmarkUDPSendBatch/batch-8` | 35681 | 313.9 MB/s | 0 |
+|  | `BenchmarkUDPSendSingle` | 6494 | 215.6 MB/s | 0 |
+| `internal/anyconnect` | `BenchmarkCSTPMarshal/1400` | 121.8 | 11495.5 MB/s | 1 |
+|  | `BenchmarkCSTPMarshal/576` | 79.8 | 7215 MB/s | 1 |
+|  | `BenchmarkCSTPMarshal/64` | 15.5 | 4125 MB/s | 1 |
+|  | `BenchmarkCSTPParseHeader` | 1.4 | — | 0 |
+| `internal/cisco` | `BenchmarkDecapsulate/1400` | 1537 | 910.9 MB/s | 0 |
+|  | `BenchmarkDecapsulate/576` | 784 | 734.6 MB/s | 0 |
+|  | `BenchmarkDecapsulate/64` | 296.4 | 215.9 MB/s | 0 |
+|  | `BenchmarkEncapsulate/1400` | 2550 | 549.1 MB/s | 1 |
+|  | `BenchmarkEncapsulate/576` | 1195 | 481.9 MB/s | 1 |
+|  | `BenchmarkEncapsulate/64` | 354.8 | 180.4 MB/s | 1 |
+| `internal/cryptoutil` | `BenchmarkAEADSeal/AES256-GCM` | 351.1 | 3987.5 MB/s | 0 |
+|  | `BenchmarkAEADSeal/ChaCha20-Poly1305` | 603.1 | 2321.3 MB/s | 0 |
+|  | `BenchmarkCipherSeal/AES128-GCM` | 476.3 | 537.4 MB/s | 7 |
+|  | `BenchmarkCipherSeal/AES256-GCM` | 473.5 | 540.6 MB/s | 7 |
+|  | `BenchmarkDHComputeSecret/Curve25519` | 29010 | — | 3 |
+|  | `BenchmarkDHComputeSecret/ECP-256` | 33237 | — | 9 |
+|  | `BenchmarkDHComputeSecret/ECP-384` | 281783 | — | 15 |
+|  | `BenchmarkDHComputeSecret/MODP-2048` | 2297631 | — | 25 |
+|  | `BenchmarkDHGenerate/Curve25519` | 29274 | — | 7 |
+|  | `BenchmarkDHGenerate/ECP-256` | 8250 | — | 9 |
+|  | `BenchmarkDHGenerate/ECP-384` | 84869 | — | 12 |
+|  | `BenchmarkDHGenerate/MODP-2048` | 2303769 | — | 32 |
+|  | `BenchmarkPRFPlus/SHA1` | 1487 | — | 11 |
+|  | `BenchmarkPRFPlus/SHA256` | 1024 | — | 10 |
+|  | `BenchmarkPRFPlus/SHA512` | 1475 | — | 10 |
+| `internal/dtls` | `BenchmarkRecordOpen/1400` | 289.8 | 4831.7 MB/s | 0 |
+|  | `BenchmarkRecordOpen/576` | 148.4 | 3882.3 MB/s | 0 |
+|  | `BenchmarkRecordOpen/64` | 72.4 | 884.1 MB/s | 0 |
+|  | `BenchmarkRecordSeal/1400` | 454.6 | 3079.4 MB/s | 1 |
+|  | `BenchmarkRecordSeal/576` | 219.2 | 2627.8 MB/s | 1 |
+|  | `BenchmarkRecordSeal/64` | 103.1 | 621 MB/s | 1 |
+| `internal/fortinet` | `BenchmarkEncodeFrame/1400` | 124.7 | 11223.5 MB/s | 1 |
+|  | `BenchmarkEncodeFrame/576` | 83.2 | 6922.1 MB/s | 1 |
+|  | `BenchmarkEncodeFrame/64` | 16.3 | 3934.4 MB/s | 1 |
+|  | `BenchmarkParseFrame` | 1.7 | — | 0 |
+| `internal/gp` | `BenchmarkEncodeFrame/1400` | 190.4 | 7352.3 MB/s | 1 |
+|  | `BenchmarkEncodeFrame/576` | 81.8 | 7038.2 MB/s | 1 |
+|  | `BenchmarkEncodeFrame/64` | 15.3 | 4171.4 MB/s | 1 |
+|  | `BenchmarkParseFrame/1400` | 0.5 | 2811464.6 MB/s | 0 |
+|  | `BenchmarkParseFrame/576` | 0.5 | 1187689.7 MB/s | 0 |
+|  | `BenchmarkParseFrame/64` | 0.5 | 126024 MB/s | 0 |
+| `internal/ikev1` | `BenchmarkDerivePhase1` | 1992 | — | 31 |
+|  | `BenchmarkFullHandshakePSK` | 9225544 | — | 660 |
+|  | `BenchmarkHashI` | 718.8 | — | 7 |
+|  | `BenchmarkPhase1CBC/decrypt` | 200.1 | — | 3 |
+|  | `BenchmarkPhase1CBC/encrypt` | 226.8 | — | 3 |
+|  | `BenchmarkQuickModeKeymat` | 803.2 | — | 16 |
+| `internal/ikev2/eap` | `BenchmarkDeriveMSK` | 501.5 | — | 5 |
+|  | `BenchmarkFullMSCHAPv2Auth` | 6248 | — | 53 |
+|  | `BenchmarkGenerateNTResponse` | 2060 | — | 11 |
+|  | `BenchmarkNTPasswordHash` | 130.8 | — | 2 |
+| `internal/ikev2/esp` | `BenchmarkESPDecapParallel` | 137.4 | 10191.8 MB/s | 0 |
+|  | `BenchmarkESPDecapsulate/AES128-GCM/1400B` | 301.6 | 4642 MB/s | 0 |
+|  | `BenchmarkESPDecapsulate/AES128-GCM/576B` | 173.1 | 3328.2 MB/s | 0 |
+|  | `BenchmarkESPDecapsulate/AES128-GCM/64B` | 96.5 | 663.6 MB/s | 0 |
+|  | `BenchmarkESPDecapsulate/AES256-CBC-SHA256/1400B` | 1475 | 949.2 MB/s | 0 |
+|  | `BenchmarkESPDecapsulate/AES256-CBC-SHA256/576B` | 715.8 | 804.7 MB/s | 0 |
+|  | `BenchmarkESPDecapsulate/AES256-CBC-SHA256/64B` | 237 | 270 MB/s | 0 |
+|  | `BenchmarkESPDecapsulate/AES256-GCM/1400B` | 331.7 | 4221.3 MB/s | 0 |
+|  | `BenchmarkESPDecapsulate/AES256-GCM/576B` | 189.4 | 3041.8 MB/s | 0 |
+|  | `BenchmarkESPDecapsulate/AES256-GCM/64B` | 110.8 | 577.4 MB/s | 0 |
+|  | `BenchmarkESPEncapsulate/AES128-GCM/1400B` | 488 | 2868.9 MB/s | 1 |
+|  | `BenchmarkESPEncapsulate/AES128-GCM/576B` | 259.7 | 2217.6 MB/s | 1 |
+|  | `BenchmarkESPEncapsulate/AES128-GCM/64B` | 140.3 | 456.3 MB/s | 1 |
+|  | `BenchmarkESPEncapsulate/AES256-CBC-SHA256/1400B` | 2548 | 549.4 MB/s | 1 |
+|  | `BenchmarkESPEncapsulate/AES256-CBC-SHA256/576B` | 1195 | 482.1 MB/s | 1 |
+|  | `BenchmarkESPEncapsulate/AES256-CBC-SHA256/64B` | 359.4 | 178.1 MB/s | 1 |
+|  | `BenchmarkESPEncapsulate/AES256-GCM/1400B` | 519.8 | 2693.3 MB/s | 1 |
+|  | `BenchmarkESPEncapsulate/AES256-GCM/576B` | 282 | 2042.9 MB/s | 1 |
+|  | `BenchmarkESPEncapsulate/AES256-GCM/64B` | 156.2 | 409.6 MB/s | 1 |
+|  | `BenchmarkESPRoundTrip/AES256-GCM/1400B` | 867.2 | 1614.4 MB/s | 1 |
+|  | `BenchmarkESPRoundTrip/AES256-GCM/576B` | 466.2 | 1235.4 MB/s | 1 |
+|  | `BenchmarkESPRoundTrip/AES256-GCM/64B` | 265.4 | 241.1 MB/s | 1 |
+| `internal/ikev2/ike` | `BenchmarkDeriveChildKeys` | 864.5 | — | 12 |
+|  | `BenchmarkDeriveIKEKeys` | 1581 | — | 19 |
+|  | `BenchmarkFullHandshakePSK` | 200095 | — | 492 |
+|  | `BenchmarkSKOpen` | 358.2 | 164.7 MB/s | 5 |
+|  | `BenchmarkSKSeal` | 496.7 | 118.8 MB/s | 10 |
+|  | `BenchmarkTCPReaderNext/1400` | 18.2 | 76964.5 MB/s | 0 |
+|  | `BenchmarkTCPReaderNext/576` | 11.7 | 49147.2 MB/s | 0 |
+|  | `BenchmarkTCPReaderNext/64` | 6.9 | 9248.1 MB/s | 0 |
+|  | `BenchmarkTCPStreamWriteESP/1400` | 20.3 | 69028.1 MB/s | 0 |
+|  | `BenchmarkTCPStreamWriteESP/576` | 17.1 | 33598.8 MB/s | 0 |
+|  | `BenchmarkTCPStreamWriteESP/64` | 13.5 | 4755 MB/s | 0 |
+| `internal/ikev2/payload` | `BenchmarkBuildMessage` | 297 | — | 17 |
+|  | `BenchmarkMarshalParseSA` | 163.3 | — | 12 |
+|  | `BenchmarkMarshalParseTS` | 81 | — | 7 |
+|  | `BenchmarkParseMessage` | 109.7 | 1823.3 MB/s | 4 |
+| `internal/l2tp` | `BenchmarkMarshalData/1400` | 118 | 11863.8 MB/s | 1 |
+|  | `BenchmarkMarshalData/576` | 84.7 | 6800.1 MB/s | 1 |
+|  | `BenchmarkMarshalData/64` | 16.5 | 3880.2 MB/s | 1 |
+| `internal/l2tpv3` | `BenchmarkDecodeData/1400` | 4.6 | 302103.6 MB/s | 0 |
+|  | `BenchmarkDecodeData/576` | 4.6 | 124788.4 MB/s | 0 |
+|  | `BenchmarkDecodeData/64` | 4.6 | 13916 MB/s | 0 |
+|  | `BenchmarkEncodeData/1400` | 15.2 | 91960.6 MB/s | 0 |
+|  | `BenchmarkEncodeData/576` | 10.5 | 54930.1 MB/s | 0 |
+|  | `BenchmarkEncodeData/64` | 7.3 | 8786.6 MB/s | 0 |
+|  | `BenchmarkSessionIDDemux` | 0.2 | — | 0 |
+| `internal/masque` | `BenchmarkDatagramReceive` | 154.1 | 9087.6 MB/s | 3 |
+|  | `BenchmarkDatagramReceiveReused` | 31.8 | 44067.4 MB/s | 0 |
+|  | `BenchmarkDatagramSend` | 255.1 | 5487.9 MB/s | 4 |
+|  | `BenchmarkDatagramSendReused` | 15.1 | 92800.5 MB/s | 0 |
+| `internal/nebula` | `BenchmarkNebulaDecrypt/aesgcm/1400` | 384.8 | 3637.9 MB/s | 0 |
+|  | `BenchmarkNebulaDecrypt/aesgcm/576` | 227.4 | 2532.9 MB/s | 0 |
+|  | `BenchmarkNebulaDecrypt/aesgcm/64` | 137.7 | 464.8 MB/s | 0 |
+|  | `BenchmarkNebulaDecrypt/chachapoly/1400` | 732.1 | 1912.2 MB/s | 0 |
+|  | `BenchmarkNebulaDecrypt/chachapoly/576` | 402.9 | 1429.5 MB/s | 0 |
+|  | `BenchmarkNebulaDecrypt/chachapoly/64` | 239.5 | 267.2 MB/s | 0 |
+|  | `BenchmarkNebulaEncrypt/aesgcm/1400` | 492.5 | 2842.6 MB/s | 1 |
+|  | `BenchmarkNebulaEncrypt/aesgcm/576` | 258.9 | 2225.2 MB/s | 1 |
+|  | `BenchmarkNebulaEncrypt/aesgcm/64` | 123.1 | 519.8 MB/s | 1 |
+|  | `BenchmarkNebulaEncrypt/chachapoly/1400` | 752.7 | 1860.1 MB/s | 1 |
+|  | `BenchmarkNebulaEncrypt/chachapoly/576` | 357 | 1613.7 MB/s | 1 |
+|  | `BenchmarkNebulaEncrypt/chachapoly/64` | 206.6 | 309.7 MB/s | 1 |
+| `internal/openvpn/data` | `BenchmarkOpen/1400B` | 336.6 | 4159.8 MB/s | 0 |
+|  | `BenchmarkOpen/576B` | 175.2 | 3288.6 MB/s | 0 |
+|  | `BenchmarkOpen/64B` | 91.3 | 700.6 MB/s | 0 |
+|  | `BenchmarkSeal/1400B` | 505.7 | 2768.5 MB/s | 1 |
+|  | `BenchmarkSeal/576B` | 262.7 | 2192.8 MB/s | 1 |
+|  | `BenchmarkSeal/64B` | 125.1 | 511.8 MB/s | 1 |
+| `internal/pulse` | `BenchmarkEncodeData/1400` | 176.6 | 7928.3 MB/s | 1 |
+|  | `BenchmarkEncodeData/576` | 76.8 | 7495.8 MB/s | 1 |
+|  | `BenchmarkEncodeData/64` | 15.4 | 4143.9 MB/s | 1 |
+|  | `BenchmarkParseMessage/1400` | 0.4 | 3570996 MB/s | 0 |
+|  | `BenchmarkParseMessage/576` | 0.4 | 1507496.5 MB/s | 0 |
+|  | `BenchmarkParseMessage/64` | 0.4 | 167346.2 MB/s | 0 |
+| `internal/softether` | `BenchmarkDecodeSmall` | 168.3 | — | 10 |
+|  | `BenchmarkEncodeSmall` | 47.6 | — | 1 |
+| `internal/sshtun` | `BenchmarkDecode` | 0.2 | — | 0 |
+|  | `BenchmarkEncode/1400` | 118.4 | 11826.9 MB/s | 1 |
+|  | `BenchmarkEncode/576` | 83 | 6935.7 MB/s | 1 |
+|  | `BenchmarkEncode/64` | 16.4 | 3912.6 MB/s | 1 |
+| `internal/sstp/wire` | `BenchmarkEncodeData/1400` | 116.3 | 12042.9 MB/s | 1 |
+|  | `BenchmarkEncodeData/576` | 80.2 | 7179.3 MB/s | 1 |
+|  | `BenchmarkEncodeData/64` | 15.3 | 4193.4 MB/s | 1 |
+| `internal/wireguard/transport` | `BenchmarkOpen/1400B` | 700 | 2000.1 MB/s | 0 |
+|  | `BenchmarkOpen/576B` | 363.3 | 1585.3 MB/s | 0 |
+|  | `BenchmarkOpen/64B` | 194.4 | 329.3 MB/s | 0 |
+|  | `BenchmarkSeal/1400B` | 772 | 1813.5 MB/s | 1 |
+|  | `BenchmarkSeal/576B` | 372.6 | 1545.9 MB/s | 1 |
+|  | `BenchmarkSeal/64B` | 205.3 | 311.8 MB/s | 1 |
 
-_Generated by the `vpn-benchmark` workflow from `58342d7` on 2026-11-30._
+_Generated by the `vpn-benchmark` workflow from `ce8ef6b` on 2026-11-30._
 <!-- livingreadme:benchmark:end -->
 
 ## Data-plane optimization
