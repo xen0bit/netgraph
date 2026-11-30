@@ -124,6 +124,16 @@ are unix milliseconds.
 | `POST /api/v1/ingest` (from an edge) | a controlled edge's batches carry its credential instead of the ingest token, accepted only when `X-Netgraph-Sensor` is that edge's name |
 | `GET /api/v1/edge/config` | the edge's, with its credential as a bearer token and `X-Netgraph-Sensor`: the signed configuration `{bundle, sig}`, or `204` |
 | `POST /api/v1/edge/confirm` | the edge's: `{version, errors}` once it runs a version (or refused or rolled one back). `409` for a version never issued |
+| `GET /api/v1/clients` | `[{name, roles, awaiting_enrollment, enroll_expires, enrolled, last_seen, version, os, arch, allowed, running, vpn_key, vpn}]`: the machines enrolled to run [netgraph-client](clients.md). Never a credential. Viewer |
+| `POST /api/v1/clients/{name}/enrollment` | `{roles}` → `{client, token, expires}`: creates the client, or re-enrolls it (revoking its credential). Roles are `sensor`, `agent`, `edge` and `vpn`. The token is shown once and expires unspent after 24 hours. Admin; `403` under `-no-auth` |
+| `PUT /api/v1/clients/{name}` | `{roles}`: what the server asks it to run. `204`. Admin |
+| `DELETE /api/v1/clients/{name}` | revokes its credential, forgets its sensor and agent, and removes its VPN peer. `204`. Admin |
+| `PUT /api/v1/clients/{name}/vpn` | `{edge, listener, endpoint, routes?, dns?}`: makes a WireGuard peer on the edge's listener for the public key the client reported, and signs it in: `{vpn, version}`. Admin |
+| `DELETE /api/v1/clients/{name}/vpn` | removes that peer. `204`. Admin |
+| `GET /api/v1/dist` | `{enabled, server, versions, offer}`: the signed releases the server keeps (`serve -dist-dir`) and the one it offers. Viewer |
+| `POST /api/v1/client/enroll` | the client's: `{client, token}` → `{credential}`, once per token |
+| `POST /api/v1/client/manifest` | the client's, with its credential: its report of itself (`{version, os, arch, arm, allowed, running, vpn_key}`) → `{client, roles, server, release, signed, signature, edge_key, vpn, poll_s}`: what to run, and the release as the release key signed it |
+| `GET /api/v1/client/dist/{version}/{file}` | the client's: a release archive, checked against its signed manifest on the way out |
 | `GET /api/v1/agents` | optional host agents with counts |
 | `GET /api/v1/agents/{name}/processes` | an agent's latest processes |
 | `GET /api/v1/agents/{name}/connections` | an agent's latest process-attributed connections with `predicted`, `scope` (`host`, `process` or `default`: what decided it) and `actual` (`deny` only when the agent dropped it) |

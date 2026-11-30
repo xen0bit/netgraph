@@ -43,9 +43,14 @@ EDGE_TARGETS := amd64: arm64: arm:GOARM=7
 
 .DEFAULT_GOAL := help
 
-## build: build netgraph, netgraph-sensor, netgraph-agent and netgraph-edge into ./bin
+## build: build netgraph, netgraph-sensor, netgraph-agent, netgraph-edge and netgraph-client into ./bin
 .PHONY: build
-build: build-server build-sensor build-agent build-edge
+build: build-server build-sensor build-agent build-edge build-client
+
+## build-client: build ./bin/netgraph-client (fetches and runs what the server asks of a machine)
+.PHONY: build-client
+build-client:
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/netgraph-client ./cmd/netgraph-client
 
 ## build-server: build ./bin/netgraph
 .PHONY: build-server
@@ -232,6 +237,15 @@ cross:
 		arch=$${t%%:*}; extra=$${t#*:}; \
 		if env CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $$extra $(GO) build -o /dev/null ./cmd/netgraph-edge; \
 		then echo "ok    edge linux/$$arch $$extra"; else echo "FAIL  edge linux/$$arch $$extra"; fail=1; fi; \
+	done; \
+	for t in $(SENSOR_TARGETS); do \
+		arch=$${t%%:*}; extra=$${t#*:}; \
+		if env CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $$extra $(GO) build -o /dev/null ./cmd/netgraph-client; \
+		then echo "ok    client linux/$$arch $$extra"; else echo "FAIL  client linux/$$arch $$extra"; fail=1; fi; \
+	done; \
+	for t in $(AGENT_TARGETS); do \
+		if env CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} GO386=softfloat $(GO) build -o /dev/null ./cmd/netgraph-client; \
+		then echo "ok    client $$t"; else echo "FAIL  client $$t"; fail=1; fi; \
 	done; \
 	exit $$fail
 

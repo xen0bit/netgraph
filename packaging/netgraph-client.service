@@ -1,0 +1,31 @@
+[Unit]
+Description=netgraph client (runs what the netgraph server asks of this machine, within -roles)
+Documentation=https://github.com/xen0bit/netgraph/blob/main/docs/clients.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/netgraph/client.conf
+# Enroll first: netgraph-client enroll -server … -name … -token …
+ExecStart=/usr/bin/netgraph-client run
+Restart=on-failure
+RestartSec=5s
+# The roles it runs need, between them: raw capture (sensor), reading other
+# processes' sockets (agent), and TUN devices, routes and nftables (edge,
+# vpn). -roles decides which run; the bounding set caps what any can have.
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_BPF CAP_PERFMON
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+StateDirectory=netgraph-client
+StateDirectoryMode=0700
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

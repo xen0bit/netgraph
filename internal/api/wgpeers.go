@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
@@ -63,37 +64,50 @@ func wgPublic(private string) (string, error) {
 	return wgKey(k.PublicKey().Bytes()), nil
 }
 
-func (s *Server) addWGPeer(w http.ResponseWriter, r *http.Request) {
-	edge, ok := s.edgeName(w, r)
-	if !ok || s.noEdgeKey(w) {
-		return
-	}
-	var body struct {
-		Listener string   `json:"listener"`
-		Name     string   `json:"name"`
-		Endpoint string   `json:"endpoint"` // where the peer reaches the edge
-		Routes   []string `json:"routes"`   // what the peer sends through the tunnel; default the tunnel's subnet
-		DNS      []string `json:"dns"`
-	}
-	if !jsonBody(w, r, 8192, &body) {
-		return
-	}
+// wgPeerReq is a peer to make on an edge's WireGuard listener.
+type wgPeerReq struct {
+	Listener string   `json:"listener"`
+	Name     string   `json:"name"`
+	Endpoint string   `json:"endpoint"` // where the peer reaches the edge
+	Routes   []string `json:"routes"`   // what the peer sends through the tunnel; default the tunnel's subnet
+	DNS      []string `json:"dns"`
+}
+
+// madePeer is a peer the server made, and what its client config needs.
+type madePeer struct {
+	peer      store.WGPeer
+	version   uint64
+	serverPub string
+	endpoint  string
+	routes    []string
+	private   string // "" when the peer brought its own key
+}
+
+// peerErr is a peer that can't be made, and the status that says why.
+type peerErr struct {
+	code int
+	err  error
+}
+
+func (e *peerErr) Error() string { return e.err.Error() }
+
+// makeWGPeer makes a peer on edge's listener, signs it into the edge's
+// configuration, and returns what its client config needs. With public, the
+// peer's own key (a netgraph-client's), the server makes no private key.
+func (s *Server) makeWGPeer(ctx context.Context, edge string, body wgPeerReq, public string) (*madePeer, error) {
+	bad := func(code int, format string, a ...any) error { return &peerErr{code, fmt.Errorf(format, a...)} }
 	if !wgPeerRE.MatchString(body.Name) || !endpointRE.MatchString(body.Endpoint) {
-		httpError(w, http.StatusBadRequest, errors.New("a peer needs a name (letters, digits, . _ @ + -) and the endpoint it reaches the edge at (host or host:port)"))
-		return
+		return nil, bad(http.StatusBadRequest, "a peer needs a name (letters, digits, . _ @ + -) and the endpoint it reaches the edge at (host or host:port)")
 	}
-	raw, err := s.cfg.Store.EdgeDraft(r.Context(), edge)
+	raw, err := s.cfg.Store.EdgeDraft(ctx, edge)
 	if errors.Is(err, store.ErrNoEdge) || raw == nil {
-		httpError(w, http.StatusNotFound, fmt.Errorf("edge %q has no configuration with that listener", edge))
-		return
+		return nil, bad(http.StatusNotFound, "edge %q has no configuration with that listener", edge)
 	} else if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	var d edgeDraft
 	if err := json.Unmarshal(raw, &d); err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	var l *draftListener
 	for i := range d.Listeners {
@@ -102,28 +116,23 @@ func (s *Server) addWGPeer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if l == nil || l.Protocol != "wireguard" {
-		httpError(w, http.StatusBadRequest, fmt.Errorf("edge %q has no WireGuard listener %q", edge, body.Listener))
-		return
+		return nil, bad(http.StatusBadRequest, "edge %q has no WireGuard listener %q", edge, body.Listener)
 	}
 	serverPub, err := wgPublic(l.Options["private-key"])
 	if err != nil {
-		httpError(w, http.StatusBadRequest, fmt.Errorf("listener %q: private-key: %w", l.Name, err))
-		return
+		return nil, bad(http.StatusBadRequest, "listener %q: private-key: %w", l.Name, err)
 	}
 	subnet, err := netip.ParsePrefix(l.Options["address"])
 	if err != nil || !subnet.Addr().Is4() {
-		httpError(w, http.StatusBadRequest, fmt.Errorf("listener %q needs an IPv4 address option to give peers addresses from", l.Name))
-		return
+		return nil, bad(http.StatusBadRequest, "listener %q needs an IPv4 address option to give peers addresses from", l.Name)
 	}
-	existing, err := s.cfg.Store.WGPeers(r.Context(), edge)
+	existing, err := s.cfg.Store.WGPeers(ctx, edge)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	addr, err := nextPeerAddr(subnet, *l, existing)
 	if err != nil {
-		httpError(w, http.StatusConflict, err)
-		return
+		return nil, &peerErr{http.StatusConflict, err}
 	}
 	routes := body.Routes
 	if len(routes) == 0 {
@@ -132,52 +141,78 @@ func (s *Server) addWGPeer(w http.ResponseWriter, r *http.Request) {
 	for _, rt := range append(append([]string{}, routes...), body.DNS...) {
 		if _, err := netip.ParsePrefix(rt); err != nil {
 			if _, err := netip.ParseAddr(rt); err != nil {
-				httpError(w, http.StatusBadRequest, fmt.Errorf("%q is neither a prefix nor an address", rt))
-				return
+				return nil, bad(http.StatusBadRequest, "%q is neither a prefix nor an address", rt)
 			}
 		}
 	}
-	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		s.fail(w, err)
-		return
+	out := &madePeer{serverPub: serverPub, routes: routes}
+	if public == "" {
+		priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		public, out.private = wgKey(priv.PublicKey().Bytes()), wgKey(priv.Bytes())
+	} else if raw, err := base64.StdEncoding.DecodeString(public); err != nil || len(raw) != 32 {
+		return nil, bad(http.StatusBadRequest, "not a WireGuard public key")
 	}
 	psk := make([]byte, 32)
 	if _, err := rand.Read(psk); err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
-	peer := store.WGPeer{Edge: edge, Listener: l.Name, Name: body.Name, PublicKey: wgKey(priv.PublicKey().Bytes()), PSK: wgKey(psk), Address: netip.PrefixFrom(addr, 32).String()}
-	if peer.ID, err = s.cfg.Store.AddWGPeer(r.Context(), peer); errors.Is(err, store.ErrWGPeerTaken) {
-		httpError(w, http.StatusConflict, err)
-		return
+	out.peer = store.WGPeer{Edge: edge, Listener: l.Name, Name: body.Name, PublicKey: public, PSK: wgKey(psk), Address: netip.PrefixFrom(addr, 32).String()}
+	if out.peer.ID, err = s.cfg.Store.AddWGPeer(ctx, out.peer); errors.Is(err, store.ErrWGPeerTaken) {
+		return nil, &peerErr{http.StatusConflict, err}
 	} else if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
-	v, err := s.cfg.Store.SetEdgeConfig(r.Context(), edge, nil, s.signer(r.Context(), edge, false))
-	if err != nil {
-		_ = s.cfg.Store.DeleteWGPeer(r.Context(), edge, peer.ID)
-		s.fail(w, err)
-		return
+	if out.version, err = s.cfg.Store.SetEdgeConfig(ctx, edge, nil, s.signer(ctx, edge, false)); err != nil {
+		_ = s.cfg.Store.DeleteWGPeer(ctx, edge, out.peer.ID)
+		return nil, err
 	}
-	endpoint := body.Endpoint
-	if !strings.Contains(strings.TrimPrefix(endpoint, "["), ":") || strings.HasSuffix(endpoint, "]") {
+	out.endpoint = body.Endpoint
+	if !strings.Contains(strings.TrimPrefix(out.endpoint, "["), ":") || strings.HasSuffix(out.endpoint, "]") {
 		port := l.Options["listen-port"]
 		if port == "" {
 			port = "51820"
 		}
-		endpoint += ":" + port
+		out.endpoint += ":" + port
+	}
+	return out, nil
+}
+
+// failPeer answers a makeWGPeer error.
+func (s *Server) failPeer(w http.ResponseWriter, err error) {
+	var pe *peerErr
+	if errors.As(err, &pe) {
+		httpError(w, pe.code, pe.err)
+		return
+	}
+	s.fail(w, err)
+}
+
+func (s *Server) addWGPeer(w http.ResponseWriter, r *http.Request) {
+	edge, ok := s.edgeName(w, r)
+	if !ok || s.noEdgeKey(w) {
+		return
+	}
+	var body wgPeerReq
+	if !jsonBody(w, r, 8192, &body) {
+		return
+	}
+	m, err := s.makeWGPeer(r.Context(), edge, body, "")
+	if err != nil {
+		s.failPeer(w, err)
+		return
 	}
 	var cfg strings.Builder
-	fmt.Fprintf(&cfg, "# %s on %s/%s, made by netgraph. The private key is shown once.\n", peer.Name, edge, l.Name)
-	fmt.Fprintf(&cfg, "[Interface]\nPrivateKey = %s\nAddress = %s\n", wgKey(priv.Bytes()), peer.Address)
+	fmt.Fprintf(&cfg, "# %s on %s/%s, made by netgraph. The private key is shown once.\n", m.peer.Name, edge, m.peer.Listener)
+	fmt.Fprintf(&cfg, "[Interface]\nPrivateKey = %s\nAddress = %s\n", m.private, m.peer.Address)
 	if len(body.DNS) > 0 {
 		fmt.Fprintf(&cfg, "DNS = %s\n", strings.Join(body.DNS, ", "))
 	}
 	fmt.Fprintf(&cfg, "\n[Peer]\nPublicKey = %s\nPresharedKey = %s\nEndpoint = %s\nAllowedIPs = %s\nPersistentKeepalive = 25\n",
-		serverPub, peer.PSK, endpoint, strings.Join(routes, ", "))
-	writeJSON(w, map[string]any{"peer": peer, "version": v, "config": cfg.String()})
+		m.serverPub, m.peer.PSK, m.endpoint, strings.Join(m.routes, ", "))
+	writeJSON(w, map[string]any{"peer": m.peer, "version": m.version, "config": cfg.String()})
 }
 
 func (s *Server) deleteWGPeer(w http.ResponseWriter, r *http.Request) {

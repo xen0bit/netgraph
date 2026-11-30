@@ -12,6 +12,12 @@
 #                    for mips, so the server matrix leaves mips out.
 #   netgraph-agent   optional, on the hosts whose programs you want named:
 #                    Linux (with opt-in nftables enforcement), macOS, Windows.
+#   netgraph-edge    VPN listeners that report to the server (Linux).
+#   netgraph-client  a loader: enrolled with a server, it runs the roles above
+#                    (and veepin, for the vpn role) from this release, checked
+#                    against release.json, which CI signs after this runs
+#                    (netgraph release sign). Every sensor and agent target.
+#   veepin           the VPN client netgraph-client's vpn role runs.
 #
 # Everything is CGO_ENABLED=0, so every target cross-compiles from one runner.
 
@@ -111,6 +117,59 @@ builds:
       - -trimpath
     ldflags: *ldflags
 
+  # The loader: everywhere a sensor or an agent goes.
+  - id: netgraph-client
+    binary: netgraph-client
+    main: ./cmd/netgraph-client
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64, arm, "386", mips, mipsle, mips64, mips64le, riscv64, ppc64le]
+    goarm: ["5", "6", "7"]
+    gomips: [softfloat]
+    go386: [softfloat]
+    ignore:
+      - { goos: darwin, goarch: arm }
+      - { goos: darwin, goarch: "386" }
+      - { goos: darwin, goarch: mips }
+      - { goos: darwin, goarch: mipsle }
+      - { goos: darwin, goarch: mips64 }
+      - { goos: darwin, goarch: mips64le }
+      - { goos: darwin, goarch: riscv64 }
+      - { goos: darwin, goarch: ppc64le }
+      - { goos: windows, goarch: arm }
+      - { goos: windows, goarch: "386" }
+      - { goos: windows, goarch: mips }
+      - { goos: windows, goarch: mipsle }
+      - { goos: windows, goarch: mips64 }
+      - { goos: windows, goarch: mips64le }
+      - { goos: windows, goarch: riscv64 }
+      - { goos: windows, goarch: ppc64le }
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    flags:
+      - -trimpath
+    ldflags: *ldflags
+
+  # The VPN client, for netgraph-client's vpn role: Linux, and macOS (utun).
+  - id: veepin
+    binary: veepin
+    main: ./vpn/cmd/veepin
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64, arm]
+    goarm: ["7"]
+    ignore:
+      - { goos: darwin, goarch: arm }
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+      - -X main.commit={{ .ShortCommit }}
+      - -X main.date={{ .CommitDate }}
+
 archives:
   # Names carry the ARM variant: armv5/6/7 are all GOARCH=arm, and without
   # it they collide on one file name (pwrq hit this as a 422 on upload).
@@ -173,6 +232,29 @@ archives:
       - README.md
       - LICENSE*
       - docs/edge.md
+
+  - id: netgraph-client
+    ids: [netgraph-client]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: >-
+      netgraph-client_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
+    files:
+      - README.md
+      - LICENSE*
+      - docs/clients.md
+
+  - id: veepin
+    ids: [veepin]
+    formats: [tar.gz]
+    name_template: >-
+      veepin_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
+    files:
+      - LICENSE*
 
 nfpms:
   - id: netgraph-sensor
@@ -244,6 +326,27 @@ nfpms:
         dst: /usr/lib/systemd/system/netgraph-agent.service
       - src: packaging/agent.conf.example
         dst: /etc/netgraph/agent.conf
+        type: config|noreplace
+
+  - id: netgraph-client
+    package_name: netgraph-client
+    ids: [netgraph-client]
+    vendor: netgraph
+    homepage: https://github.com/xen0bit/netgraph
+    maintainer: Remy <21974988+xen0bit@users.noreply.github.com>
+    description: |-
+      netgraph client.
+      Enrolled once with a netgraph server, runs what it asks of this machine
+      (a sensor, a host agent, an edge, a VPN connection) from a signed
+      release, within the roles this machine allows.
+    license: MIT
+    formats: [deb, rpm, apk]
+    bindir: /usr/bin
+    contents:
+      - src: packaging/netgraph-client.service
+        dst: /usr/lib/systemd/system/netgraph-client.service
+      - src: packaging/client.conf.example
+        dst: /etc/netgraph/client.conf
         type: config|noreplace
 
 dockers_v2:

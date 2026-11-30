@@ -69,7 +69,10 @@ func (s *Store) EnrollEdge(ctx context.Context, name string, tokenHash, secretHa
 // EdgeAuthorized reports whether secretHash is the edge's credential.
 func (s *Store) EdgeAuthorized(ctx context.Context, name string, secretHash []byte) error {
 	var one int
-	err := s.r.QueryRowContext(ctx, `SELECT 1 FROM edges WHERE name = ? AND secret_hash IS NOT NULL AND secret_hash = ?`, name, secretHash).Scan(&one)
+	// An edge netgraph-client runs proves itself with the client's credential.
+	err := s.r.QueryRowContext(ctx, `SELECT 1 FROM edges WHERE name = ? AND secret_hash IS NOT NULL AND secret_hash = ?
+		UNION ALL SELECT 1 FROM clients WHERE name = ? AND secret_hash IS NOT NULL AND secret_hash = ? AND EXISTS (SELECT 1 FROM json_each(roles) WHERE value = 'edge')
+		LIMIT 1`, name, secretHash, name, secretHash).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNoEdge
 	}

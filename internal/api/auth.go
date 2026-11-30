@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/xen0bit/netgraph/internal/model"
+	"github.com/xen0bit/netgraph/internal/store"
 )
 
 // Role is what someone may do. Each includes those before it.
@@ -497,6 +498,12 @@ func (s *Server) agentToken() string {
 // the agent surface is off, not open.
 func (s *Server) requireAgent(h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A client's own credential, with the agent role, reports as that
+		// client only; it needs no shared agent token.
+		if name, ok := s.clientCredential(r, store.RoleAgent); ok {
+			h(w, r.WithContext(context.WithValue(r.Context(), clientAgentKey{}, name)))
+			return
+		}
 		want := s.agentToken()
 		if want == "" {
 			httpError(w, http.StatusForbidden, errors.New("host agent is not configured"))

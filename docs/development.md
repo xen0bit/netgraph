@@ -8,6 +8,8 @@
 | `cmd/netgraph` | server, CLI, TUI |
 | `cmd/netgraph-agent` | the optional host agent (Linux, macOS, Windows): one file of setup per platform |
 | `cmd/netgraph-edge`, `internal/edge` | VPN listeners (from `vpn/`) whose sessions and tunnel traffic report to the server ([edge.md](edge.md)) |
+| `cmd/netgraph-client`, `internal/clientproto` | the loader: enrolled with a server, runs the roles it's asked for, within `-roles`, from signed releases ([clients.md](clients.md)) |
+| `internal/release`, `internal/dist` | release manifests, the release key and signatures; the server's store of releases (`serve -dist-dir`, `netgraph dist`) |
 | `internal/agent` | the agent protocol, runner and shared socket handling; `linux`, `darwin` and `windows` scanners (their parsers build and are tested on every platform), `enforce` (nftables) |
 | `internal/wire` | event schema, batch codec, shipper (spool, retry) |
 | `internal/decode` | protocol parsers: DNS/mDNS/LLMNR/NBNS, DHCPv4/v6, ARP/NDP, LLDP, SSDP, HTTP, TLS ClientHello + JA4, QUIC Initial |
