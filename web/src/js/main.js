@@ -353,6 +353,13 @@ function renderWindow() {
   $("#live").setAttribute("aria-pressed", String(state.live));
   $("#refresh").hidden = state.live;
   for (const b of $$(".presets button")) b.classList.toggle("on", parseSpan(b.dataset.span) === state.span);
+  // The longer ones say which they are, or offer themselves again.
+  const more = $("#span-more");
+  if (more) {
+    const pick = ["30d", "90d"].find((v) => parseSpan(v) === state.span) || (dataRange?.first_ms && Math.abs(state.span - (state.to - dataRange.first_ms)) < units.m ? "all" : "");
+    more.value = pick;
+    more.classList.toggle("on", !!pick);
+  }
 }
 
 // presetSpan is a preset's length; "all" is everything held, up to now.
@@ -3917,6 +3924,7 @@ function init() {
   $("#rec-rail").onchange = () => refresh();
   // The speed is read as it plays.
   for (const b of $$(".presets button")) b.onclick = () => setWindow(Date.now(), presetSpan(b.dataset.span), { live: state.live });
+  $("#span-more").onchange = () => { const v = $("#span-more").value; if (v) setWindow(Date.now(), presetSpan(v), { live: state.live }); };
   const fromTo = () => {
     const f = new Date($("#from").value).getTime(), t = new Date($("#to").value).getTime();
     if (f < t) setWindow(t, t - f);

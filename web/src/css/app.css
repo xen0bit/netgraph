@@ -73,6 +73,9 @@ button.toggle[aria-pressed="true"] { background: var(--ok); color: var(--bg); bo
 .presets button:first-child { border-radius: 6px 0 0 6px; }
 .presets button:last-child { border-radius: 0 6px 6px 0; }
 .presets button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.presets select { border-radius: 0 6px 6px 0; margin-left: -1px; padding-left: 6px; padding-right: 4px; }
+.presets select.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.presets button:nth-last-child(2) { border-radius: 0; }
 .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .search { position: relative; }
 .search input { width: 11rem; }

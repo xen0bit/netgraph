@@ -15,13 +15,17 @@ func TestLongWindowsAndTheOverview(t *testing.T) {
 	s := open(t, window(), "")
 	s.waitFor("the map", nodesDrawn)
 	var labels string
-	s.eval(`[...document.querySelectorAll(".presets button")].map((b) => b.textContent).join(" ")`, &labels)
-	if labels != "15m 1h 6h 24h 7d 30d 90d All" {
+	s.eval(`[...document.querySelectorAll(".presets button, #span-more option")].map((b) => b.textContent).join(" ")`, &labels)
+	if labels != "15m 1h 6h 24h 7d More 30d 90d All" {
 		t.Errorf("presets %q", labels)
 	}
-	s.eval(`[...document.querySelectorAll(".presets button")].find((b) => b.textContent === "30d").click()`, nil)
+	pick := func(v string) {
+		s.eval(`(() => { const m = document.querySelector("#span-more"); m.value = "`+v+`"; m.dispatchEvent(new Event("change")); return 1; })()`, nil)
+	}
+	pick("30d")
 	s.waitFor("a 30-day window", `(() => { const p = new URLSearchParams(location.hash.slice(1)); return Number(p.get("span") || (p.get("to") - p.get("from"))) === 30 * 864e5; })()`)
-	s.eval(`[...document.querySelectorAll(".presets button")].find((b) => b.textContent === "All").click()`, nil)
+	s.waitFor("More says 30d", `document.querySelector("#span-more").value === "30d"`)
+	pick("all")
 	s.waitFor("everything held", `(() => { const p = new URLSearchParams(location.hash.slice(1)); return Number(p.get("span") || (p.get("to") - p.get("from"))) >= 36e5; })()`)
 	s.waitFor("the overview drawn", `document.querySelector("#overview").width > 0`)
 

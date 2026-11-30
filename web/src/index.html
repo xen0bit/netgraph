@@ -21,7 +21,7 @@
       <input type="datetime-local" id="to" step="1" aria-label="To">
       <button class="icon" id="fwd" title="Shift forward half a window (])">▶</button>
       <div class="presets" role="group" aria-label="Presets">
-        <button data-span="15m">15m</button><button data-span="1h">1h</button><button data-span="6h">6h</button><button data-span="24h">24h</button><button data-span="7d">7d</button><button data-span="30d">30d</button><button data-span="90d">90d</button><button data-span="all" title="Everything held, up to now">All</button>
+        <button data-span="15m">15m</button><button data-span="1h">1h</button><button data-span="6h">6h</button><button data-span="24h">24h</button><button data-span="7d">7d</button><select id="span-more" aria-label="Longer windows" title="Longer windows: 30 or 90 days, or everything held"><option value="">More</option><option value="30d">30d</option><option value="90d">90d</option><option value="all">All</option></select>
       </div>
       <button id="zoomout" title="Zoom out (-)">−</button>
       <button id="live" class="toggle" aria-pressed="false" title="Follow now (l)">● Live</button>
