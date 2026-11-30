@@ -227,9 +227,11 @@ connects as `<name>@client`:
   compute the answer from the secret itself, so the edge has to hold it. The
   server keeps it, as it keeps a WireGuard preshared key: random, made for one
   machine, and deleted with it. A person's password is never kept this way.
-- **Certificates last three days** and are renewed while the client polls.
-  These servers keep no revocation list, so this is how long a forgotten
-  machine's certificate could still work. Every other credential stops at once.
+- **Certificates last three days** and are renewed while the client polls. A
+  machine forgotten, disconnected, or reporting a new key has its certificate
+  revoked: the VPN CA signs a revocation list naming it, and the edge gets it
+  with the bundle it's re-signed with, so it stops working at once, as every
+  other credential does.
 - **Verifying the edge:** the client checks it against the listener's own
   certificate, or, for L2TP and Cisco, the group key their protocols share.
 

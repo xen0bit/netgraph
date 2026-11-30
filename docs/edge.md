@@ -200,8 +200,10 @@ the server makes for it:
 - a verifier added to the users file;
 - a secret the edge holds, for SSTP, L2TP and SoftEther;
 - a certificate, for IKEv2 and OpenVPN. The listener then trusts the server's
-  VPN CA (added to `client-ca` or `ca`) next to its own. IKEv2 and OpenVPN
-  listeners need a `cert` and `key` of their own for this.
+  VPN CA (added to `client-ca` or `ca`) next to its own, and refuses what the
+  CA's revocation list names (`crl` or `crl-verify`, which the server fills in:
+  leave it out). IKEv2 and OpenVPN listeners need a `cert` and `key` of their
+  own for this.
 
 Each client is the user `<name>@client`, a name no VPN user may take. The server
 refuses `managed_clients` on a protocol that can't tell one machine from

@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -205,9 +206,19 @@ func TestManagedClientsConnectByProtocol(t *testing.T) {
 	if again := manifest(server, clientproto.Report{VPNCSR: csr}); again.Cert != v.Cert {
 		t.Error("a new certificate for the same key, well within its life")
 	}
+	if crl := listener(bundle(), "ovpn").Files["crl-verify"]; len(revokedBy(t, crl, trust)) != 0 {
+		t.Errorf("a list naming certificates before any was revoked: %v", revokedBy(t, crl, trust))
+	}
 	csr2, _ := testCSR(t)
-	if again := manifest(server, clientproto.Report{VPNCSR: csr2}); again.Cert == v.Cert {
+	rekeyed := manifest(server, clientproto.Report{VPNCSR: csr2})
+	if rekeyed.Cert == v.Cert {
 		t.Error("a new key kept the old certificate")
+	}
+	// The certificate for the key it no longer holds is revoked, on the list
+	// the CA signs, at the listener; the new one isn't.
+	crl := listener(bundle(), "ovpn").Files["crl-verify"]
+	if got := revokedBy(t, crl, trust); len(got) != 1 || got[0] != leaf.SerialNumber.Text(16) {
+		t.Fatalf("revoked after a new key: %v, want %s", got, leaf.SerialNumber.Text(16))
 	}
 	if code, _ := (edgeCall{"POST", "/api/v1/client/manifest", server, "", clientproto.Report{Allowed: []string{"vpn"}, VPNCSR: "garbage"}}).do(t, u); code/100 == 2 {
 		t.Error("a request that isn't one")
@@ -221,6 +232,9 @@ func TestManagedClientsConnectByProtocol(t *testing.T) {
 
 	// Forgotten, it's gone from the edge.
 	ok(edgeCall{"DELETE", "/api/v1/clients/kiosk", "adm-tok", "", nil})
+	if listener(bundle(), "ovpn").Files["crl-verify"] != crl {
+		t.Error("the list changed with nothing more revoked: listeners would restart for nothing")
+	}
 	if strings.Contains(listener(bundle(), "sstp").Files["users-file"], "kiosk@client") {
 		t.Error("a forgotten client's secret is still at the edge")
 	}
@@ -229,10 +243,50 @@ func TestManagedClientsConnectByProtocol(t *testing.T) {
 	if strings.Contains(listener(bundle(), "ssl").Files["users-file"], "laptop@client") {
 		t.Error("a disconnected client's verifier is still at the edge")
 	}
+	// A forgotten machine's certificate stops working now, not when it runs
+	// out.
+	b2, _ := pem.Decode([]byte(rekeyed.Cert))
+	leaf2, _ := x509.ParseCertificate(b2.Bytes)
+	ok(edgeCall{"DELETE", "/api/v1/clients/server", "adm-tok", "", nil})
+	if got := revokedBy(t, listener(bundle(), "ovpn").Files["crl-verify"], trust); len(got) != 2 || !slices.Contains(got, leaf2.SerialNumber.Text(16)) {
+		t.Errorf("revoked after forgetting it: %v, want %s too", got, leaf2.SerialNumber.Text(16))
+	}
 	list := ok(edgeCall{"GET", "/api/v1/clients", "adm-tok", "", nil})
 	if strings.Contains(string(list), "$2") || strings.Contains(string(list), "CERTIFICATE") {
 		t.Errorf("the client list holds credentials: %s", list)
 	}
+}
+
+// revokedBy is the serials (hex) a revocation list names, after checking a
+// CA in trust signed it.
+func revokedBy(t *testing.T, crlPEM, trust string) []string {
+	t.Helper()
+	b, _ := pem.Decode([]byte(crlPEM))
+	if b == nil || b.Type != "X509 CRL" {
+		t.Fatalf("no revocation list: %q", crlPEM)
+	}
+	l, err := x509.ParseRevocationList(b.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := false
+	for rest := []byte(trust); ; {
+		var blk *pem.Block
+		if blk, rest = pem.Decode(rest); blk == nil {
+			break
+		}
+		if ca, err := x509.ParseCertificate(blk.Bytes); err == nil && l.CheckSignatureFrom(ca) == nil {
+			signed = true
+		}
+	}
+	if !signed {
+		t.Fatal("the list isn't signed by a CA the listener trusts")
+	}
+	var out []string
+	for _, e := range l.RevokedCertificateEntries {
+		out = append(out, e.SerialNumber.Text(16))
+	}
+	return out
 }
 
 // A client's certificate request is bytes a client sent: bounded, and only

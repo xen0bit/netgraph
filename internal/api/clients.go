@@ -350,7 +350,7 @@ func (s *Server) clientVPN(ctx context.Context, name string, rep clientproto.Rep
 		} else if err != nil {
 			return nil, err
 		}
-		before := cred.SecretSum
+		before, beforeKey := cred.SecretSum, cred.KeySum
 		v, cred, changed, err := s.managedVPN(ctx, c, cred, rep)
 		if err != nil || !changed {
 			return v, err
@@ -358,8 +358,16 @@ func (s *Server) clientVPN(ctx context.Context, name string, rep clientproto.Rep
 		if err := s.cfg.Store.PutClientVPNCred(ctx, keep(cred)); err != nil {
 			return nil, err
 		}
-		if cred.SecretSum != before && s.cfg.EdgeKey != nil {
-			// A new secret: the edge learns it before the client uses it.
+		rekeyed := beforeKey != "" && cred.KeySum != beforeKey
+		if rekeyed {
+			// The certificate for its old key was revoked.
+			if err := s.ensureVPNCRL(ctx); err != nil {
+				return nil, err
+			}
+		}
+		if (cred.SecretSum != before || rekeyed) && s.cfg.EdgeKey != nil {
+			// A new secret: the edge learns it before the client uses it; a
+			// new key: the edge stops taking the old one.
 			if _, err := s.cfg.Store.SetEdgeConfig(ctx, c.VPN.Edge, nil, s.signer(ctx, c.VPN.Edge, false)); err != nil {
 				return nil, err
 			}
@@ -389,6 +397,7 @@ func (s *Server) dropClientVPN(ctx context.Context, name string, v *store.Client
 		_ = s.cfg.Store.DeleteWGPeer(ctx, v.Edge, v.PeerID)
 	}
 	_ = s.cfg.Store.DeleteClientVPNCred(ctx, name)
+	_ = s.ensureVPNCRL(ctx) // its certificate, revoked
 	if s.cfg.EdgeKey != nil {
 		_, _ = s.cfg.Store.SetEdgeConfig(ctx, v.Edge, nil, s.signer(ctx, v.Edge, false))
 	}

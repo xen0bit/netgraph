@@ -188,10 +188,11 @@ bundle when it signs, and re-signs every edge that refers to users when one
 changes. No route returns a verifier. **Managed clients** (`internal/api/clientvpn.go`): a listener marked
 `managed_clients` takes netgraph-clients as `<name>@client`, each with a credential made for that
 machine: a verifier for a secret sent once, a certificate the server's VPN CA signs for the
-client's own key (72 h, since the servers keep no revocation list), or a WireGuard peer. MS-CHAPv2
+client's own key (72 h, and revoked on the CA's signed list when the machine is forgotten,
+disconnected or re-keyed: the list changes only when what it names does), or a WireGuard peer. MS-CHAPv2
 and SoftEther listeners need the secret itself, so the server keeps that one, random and for one
 machine, as it keeps a preshared key; never a person's password. Signing runs inside the edge's
-write and only reads, so the CA is made before it (`ensureVPNCA`).
+write and only reads, so the CA and its list are made before it (`ensureVPNCA`, `ensureVPNCRL`).
 
 Planned, not yet in force: nothing past TLS and a protocol's own handshake is
 reachable before authentication. AI stays read-only over all of it.
