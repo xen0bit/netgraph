@@ -113,6 +113,7 @@ func runRun(args []string) error {
 	stateDir := fs.String("state-dir", defaultStateDir(), "where enroll kept the credential")
 	roles := fs.String("roles", os.Getenv("NETGRAPH_CLIENT_ROLES"), "the roles this machine allows: sensor, agent, edge, vpn (comma-separated). The server may ask for fewer, never more; $NETGRAPH_CLIENT_ROLES")
 	logLevel := fs.String("log-level", "info", "debug, info, warn or error")
+	selfUpd := fs.Bool("self-update", envBool("NETGRAPH_CLIENT_SELF_UPDATE", true), "update this client itself to the release the server offers, when it's newer and signed; off for a package's or an image's install, which update with it; $NETGRAPH_CLIENT_SELF_UPDATE")
 	var extra roleFlags
 	for _, r := range allRoles {
 		env := "NETGRAPH_CLIENT_" + strings.ToUpper(r) + "_FLAGS"
@@ -145,8 +146,25 @@ func runRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	sup := &supervisor{log: log, conn: c, state: st, allowed: allowed, extra: extra}
+	sup := &supervisor{log: log, conn: c, state: st, allowed: allowed, extra: extra, noSelfUpdate: !*selfUpd}
+	if *selfUpd {
+		if sup.exe, err = selfExe(); err != nil {
+			log.Warn("can't find this client's own binary: it won't update itself", "err", err)
+			sup.noSelfUpdate = true
+		}
+	}
 	return sup.run(ctx)
+}
+
+// envBool reads a true/false setting from the environment, or def.
+func envBool(name string, def bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return def
 }
 
 func hostname() string {

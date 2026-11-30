@@ -99,6 +99,32 @@ A new release replaces the old one role by role. If it exits within a minute,
 the client puts the previous release back and doesn't try that one again
 until it restarts. A role that stops later is restarted.
 
+## The client updates itself
+
+`netgraph-client` follows the server too. When the release the server offers
+is newer than the client, the client fetches its own archive from it, checked
+against the signed manifest like a role's, and makes sure the new binary runs
+here and says it's the version the manifest names. Only then does it replace
+itself. It keeps the binary it replaced next to it (`netgraph-client.prev`) and
+restarts as the new one, with the same PID under a service manager.
+
+The new client settles once it has stayed up for a minute and the server has
+answered it. Until then it isn't trusted, and the previous one is put back if:
+
+- the new client is started more than three times without settling; or
+- it runs ten minutes without an answer from the server that the previous one
+  could reach.
+
+A version that was put back isn't tried again. The record of all this is
+`self-update.json` in `-state-dir`.
+
+A client never updates itself to an older release than it is, or from a
+development build. It also doesn't update itself when it's off
+(`-self-update=false`, `NETGRAPH_CLIENT_SELF_UPDATE=false`) or when its binary's
+directory isn't writable. The deb, rpm and apk packages turn it off, since
+their package manager owns `/usr/bin`. The same goes for an image, whose tag is
+what updates it.
+
 ## The VPN role
 
 A client allowed `vpn` makes its own WireGuard key and reports only the public

@@ -4,6 +4,9 @@
 # The roles this machine allows (sensor, agent, edge, vpn): its own limit. The
 # server can ask for fewer, never more.
 NETGRAPH_CLIENT_ROLES=sensor
+# A package's netgraph-client is updated with its package (and /usr/bin is
+# read-only to the service), so it doesn't update itself.
+NETGRAPH_CLIENT_SELF_UPDATE=false
 # Extra flags for a role's binary, one variable a role.
 NETGRAPH_CLIENT_SENSOR_FLAGS=-iface br-lan
 #NETGRAPH_CLIENT_AGENT_FLAGS=-cmdlines

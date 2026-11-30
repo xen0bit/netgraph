@@ -56,7 +56,10 @@ that are easy to break.
   (`internal/release/key.go`), and its private half is CI's secret, never on a server. A client
   runs only the roles its machine allows (`-roles`): the server may ask for fewer, never more,
   and sends data (roles, a release, a VPN peer), never a command, a path or a role's flags. A
-  new release that exits within a minute is put back by itself. Each role reports with the
+  new release that exits within a minute is put back by itself. The client updates itself the
+  same way (`selfupdate.go`): only to a newer signed release, after the new binary runs here and
+  names the manifest's version, keeping `<binary>.prev` and `self-update.json` until it settles
+  and putting the previous one back if it doesn't. Each role reports with the
   client's own credential, under its own name only. Forgetting the client revokes it, and the
   client imports nothing of the server's or of `vpn/` (`cmd/netgraph-client/deps_test.go`).
 - **Wi-Fi keys are configured on the server; decryption happens on the
