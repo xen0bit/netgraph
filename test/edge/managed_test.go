@@ -74,6 +74,7 @@ func managedClients(t *testing.T) {
 		{"se", "softether", "password", "198.18.1.10", ""},
 		{"cisco", "cisco", "password", "198.18.2.10", ""},
 		{"l2tp", "l2tp", "password", "198.18.3.10", ""},
+		{"mesh", "nebula", "certificate", "198.18.1.10:4242", ""},
 		// The same five TLS listeners again, reached by name on the port
 		// they share.
 		{"ssl", "anyconnect", "password", "ac.vpn.example.com:7443", "m-ssl-shared"},

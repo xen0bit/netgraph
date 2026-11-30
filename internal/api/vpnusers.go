@@ -221,6 +221,16 @@ func (s *Server) signer(ctx context.Context, edge string, strict bool) func(uint
 				return nil, err
 			}
 		}
+		if mc.nebulaCA, err = s.cfg.Store.NebulaCACert(ctx); err != nil {
+			return nil, err
+		}
+		if mc.nebulaCA != "" {
+			revoked, err := s.cfg.Store.VPNRevokedNow(ctx)
+			if err != nil {
+				return nil, err
+			}
+			_, mc.nebulaBlocked = splitRevoked(revoked)
+		}
 		b, err := expand(edge, d, creds, peers, mc, strict)
 		if err != nil {
 			return nil, badRequest{err}
@@ -242,6 +252,10 @@ type managedSigning struct {
 	// crl is the CA's revocation list, for the listeners that take its
 	// certificates.
 	crl string
+	// nebulaCA is the server's Nebula CA, and nebulaBlocked the fingerprints
+	// of the Nebula certificates it took back.
+	nebulaCA      string
+	nebulaBlocked []string
 }
 
 // badRequest marks an error that is the request's fault.
