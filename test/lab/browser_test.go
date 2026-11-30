@@ -276,6 +276,9 @@ func checkWebUI(t *testing.T, devtools, ui, token, shotDir string, expect []stri
 		chromedp.WaitVisible(`#ask-answer b`, chromedp.ByQuery),
 		chromedp.Text(`#ask-answer`, &answer, chromedp.ByQuery),
 		chromedp.Evaluate(`document.querySelector("#ask-dialog").close()`, nil),
+		// What-if lives under Rules.
+		chromedp.Click(`.tabs button[data-area="rules"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#whatif-open`, chromedp.ByQuery),
 		chromedp.Click(`#whatif-open`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#whatif-run`, chromedp.ByQuery),
 		chromedp.Click(`#whatif-run`, chromedp.ByQuery),
