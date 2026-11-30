@@ -49,6 +49,13 @@ func (s *Server) listWGPeers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, peers)
 }
 
+// takesPeers is whether a protocol's listener takes peers the server makes:
+// WireGuard's, and AmneziaWG's, which is WireGuard with its packets disguised.
+func takesPeers(protocol string) bool { return protocol == "wireguard" || protocol == "amneziawg" }
+
+// awgObfuscation are an AmneziaWG listener's options its clients must match.
+var awgObfuscation = []string{"type-init", "type-resp", "type-cookie", "type-trans", "pad-init", "pad-resp", "pad-cookie", "pad-trans"}
+
 func wgKey(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
 // wgPublic is the public key of a base64 WireGuard private key.
@@ -115,8 +122,13 @@ func (s *Server) makeWGPeer(ctx context.Context, edge string, body wgPeerReq, pu
 			l = &d.Listeners[i]
 		}
 	}
-	if l == nil || l.Protocol != "wireguard" {
+	if l == nil || !takesPeers(l.Protocol) {
 		return nil, bad(http.StatusBadRequest, "edge %q has no WireGuard listener %q", edge, body.Listener)
+	}
+	if l.Protocol == "amneziawg" && public == "" {
+		// A person's device would need the disguise in its config too, which
+		// a wg-quick config can't say: AmneziaWG peers are netgraph-clients'.
+		return nil, bad(http.StatusBadRequest, "listener %q is AmneziaWG: connect a netgraph-client to it under Fleet instead", body.Listener)
 	}
 	serverPub, err := wgPublic(l.Options["private-key"])
 	if err != nil {

@@ -189,7 +189,7 @@ changes. No route returns a verifier. **Managed clients** (`internal/api/clientv
 `managed_clients` takes netgraph-clients as `<name>@client`, each with a credential made for that
 machine: a verifier for a secret sent once, a certificate the server's VPN CA signs for the
 client's own key (72 h, and revoked on the CA's signed list when the machine is forgotten,
-disconnected or re-keyed: the list changes only when what it names does), or a WireGuard peer. MS-CHAPv2
+disconnected or re-keyed: the list changes only when what it names does), or a WireGuard or AmneziaWG peer. MS-CHAPv2
 and SoftEther listeners need the secret itself, so the server keeps that one, random and for one
 machine, as it keeps a preshared key; never a person's password. Signing runs inside the edge's
 write and only reads, so the CA and its list are made before it (`ensureVPNCA`, `ensureVPNCRL`).

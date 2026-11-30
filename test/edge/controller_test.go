@@ -96,6 +96,12 @@ func labListeners(t *testing.T, wan string) []labListener {
 				"key":  fileFrom(t, "openvpn-client", "/pki/ovpn-server.key")}})),
 		managed(nat(edgeconf.Listener{Name: "sstp", Protocol: "sstp", Options: map[string]string{
 			"user": "grace", "password": "hopper", "port": "4443", "pool": "10.16.16.0/24", "tun": "st-sstp"}, Files: tls()})),
+		// AmneziaWG: WireGuard with its packets disguised, the disguise
+		// handed to each managed client with its peer.
+		managed(nat(edgeconf.Listener{Name: "awg", Protocol: "amneziawg", Options: map[string]string{
+			"private-key": wgServerPrivate, "address": "10.18.18.1/24", "listen-port": "51821", "tun": "aw-awg",
+			"type-init": "1185921471", "type-resp": "1449393287", "type-cookie": "2017226371", "type-trans": "1593712340",
+			"pad-init": "37", "pad-resp": "91"}})),
 		managed(nat(edgeconf.Listener{Name: "pulse", Protocol: "pulse", Options: map[string]string{
 			"user": "heidi", "pass": "trustno1", "port": "9443", "no-esp": "true", "public": "198.18.1.10",
 			"pool": "10.17.17.0/24", "tun": "pl-pulse"}, Files: tls()})),

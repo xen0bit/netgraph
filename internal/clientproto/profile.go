@@ -31,13 +31,14 @@ const (
 // Profile is the files the vpn role writes under dir for a protocol other than
 // WireGuard: each file the options name, the client's key, and the veepin
 // profile itself (profiles/netgraph.json), by path. secret is the one the
-// client holds and keyPEM its key, for the protocol's credential. Sum, a
+// client holds, keyPEM its certificate's key and wgKey its WireGuard private
+// key, for the protocol's credential. Sum, a
 // digest of all of it, changes when anything the connection uses does.
 //
 // What the server sent is data, and checked as such: option keys and the
 // protocol are names, values hold no line breaks, and a file goes only where
 // the client puts it, never where the server says.
-func (v *VPN) Profile(dir, secret, keyPEM string) (files map[string][]byte, sum string, err error) {
+func (v *VPN) Profile(dir, secret, keyPEM, wgKey string) (files map[string][]byte, sum string, err error) {
 	if v.WireGuard() {
 		return nil, "", errors.New("a WireGuard peer connects with a wg-quick config, not a profile")
 	}
@@ -94,6 +95,15 @@ func (v *VPN) Profile(dir, secret, keyPEM string) (files map[string][]byte, sum 
 		if err := put(v.KeyOption, keyPEM); err != nil {
 			return nil, "", err
 		}
+	}
+	if v.WGKeyOption != "" {
+		if wgKey == "" || strings.ContainsAny(wgKey, "\r\n\x00") || !optionKey.MatchString(v.WGKeyOption) {
+			return nil, "", errors.New("no WireGuard key for " + v.Protocol)
+		}
+		if _, ok := opts[v.WGKeyOption]; ok {
+			return nil, "", fmt.Errorf("option %q given twice", v.WGKeyOption)
+		}
+		opts[v.WGKeyOption] = wgKey
 	}
 	prof, err := json.MarshalIndent(struct {
 		Name     string            `json:"name"`

@@ -4,11 +4,13 @@ package edge
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -55,6 +57,9 @@ func managedClients(t *testing.T) {
 	der, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "netgraph-client"}}, key)
 	csr := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
 
+	wgKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	wgPriv, wgPub := base64.StdEncoding.EncodeToString(wgKey.Bytes()), base64.StdEncoding.EncodeToString(wgKey.PublicKey().Bytes())
+
 	for _, tc := range []struct{ listener, protocol, auth string }{
 		{"ssl", "anyconnect", "password"},
 		{"gp", "gp", "password"},
@@ -62,6 +67,7 @@ func managedClients(t *testing.T) {
 		{"pulse", "pulse", "password"},
 		{"sstp", "sstp", "password"},
 		{"ovpn", "openvpn", "certificate"},
+		{"awg", "amneziawg", "public-key"},
 	} {
 		t.Run(tc.protocol, func(t *testing.T) {
 			name := "m-" + tc.listener
@@ -77,11 +83,16 @@ func managedClients(t *testing.T) {
 			}
 			var c struct{ Credential string }
 			_ = json.Unmarshal(b, &c)
+			rep := clientproto.Report{Allowed: []string{"vpn"}, VPNCSR: csr, VPNKey: wgPub}
+			// It reports its keys before a person connects it.
+			if _, err := clientCall(c.Credential, "/api/v1/client/manifest", rep); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := adminCall("PUT", "/api/v1/clients/"+name+"/vpn", map[string]any{
 				"edge": "edge-lab", "listener": tc.listener, "endpoint": "198.18.1.10", "routes": []string{"10.78.0.0/24"}}); err != nil {
 				t.Fatal(err)
 			}
-			b, err = clientCall(c.Credential, "/api/v1/client/manifest", clientproto.Report{Allowed: []string{"vpn"}, VPNCSR: csr})
+			b, err = clientCall(c.Credential, "/api/v1/client/manifest", rep)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,7 +102,7 @@ func managedClients(t *testing.T) {
 				t.Fatalf("no VPN in the manifest: %s", b)
 			}
 			dir := "/run/" + name
-			files, _, err := m.VPN.Profile(dir, m.VPN.Secret, keyPEM)
+			files, _, err := m.VPN.Profile(dir, m.VPN.Secret, keyPEM, wgPriv)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,8 +141,12 @@ func managedClients(t *testing.T) {
 					return false
 				}
 				for _, s := range all {
-					if s.Listener == tc.listener && s.User == name+"@client" && s.End == nil {
-						if s.Protocol != tc.protocol || s.Auth != tc.auth || !strings.HasPrefix(s.Outer, "198.18.1.60:") {
+					user := name + "@client"
+					if tc.protocol == "amneziawg" {
+						user = wgPub // a peer is its key, and named after the machine
+					}
+					if s.Listener == tc.listener && s.User == user && s.End == nil {
+						if s.Protocol != tc.protocol || s.Auth != tc.auth || !strings.HasPrefix(s.Outer, "198.18.1.60:") || (tc.protocol == "amneziawg" && s.Name != name) {
 							t.Errorf("%s's session: %+v", name, s)
 						}
 						return true

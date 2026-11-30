@@ -47,7 +47,8 @@ import (
 //     client polls. One taken back before it runs out (the machine forgotten,
 //     disconnected, or holding a new key) goes on the revocation list the CA
 //     signs, which the listener gets with the next bundle.
-//   - WireGuard keeps its peers (wgpeers.go).
+//   - WireGuard and AmneziaWG keep their peers (wgpeers.go): a peer for the
+//     key the client made, and for AmneziaWG the listener's disguise.
 //
 // Every managed client authenticates as "<name>@client", which no VPN user may
 // be named. The client verifies the server with the listener's own
@@ -103,16 +104,16 @@ var managedProtos = map[string]managedProto{
 	"ikev2":      {kind: credCert, server: "gateway", user: "local-id", ca: "ca", trust: "client-ca", crl: "crl"},
 	"openvpn":    {kind: credCert, server: "remote", port: "port", ca: "ca", copy: []string{"cipher", "auth", "key-direction"}, copyFiles: []string{"tls-auth", "tls-crypt"}, trust: "ca", crl: "crl-verify"},
 	"wireguard":  {kind: credPeer},
+	"amneziawg":  {kind: credPeer},
 }
 
 // notManaged says why a protocol isn't offered to managed clients.
 var notManaged = map[string]string{
-	"masque":    "its one bearer token is shared by every client, so a forgotten machine couldn't be shut out",
-	"l2tpv3":    "it has no authentication to give a machine",
-	"nebula":    "its certificates come from a Nebula CA whose key the server doesn't hold",
-	"ssh":       "its clients choose their own tunnel address",
-	"amneziawg": "the server doesn't make its peers yet",
-	"toy":       "it's a test protocol",
+	"masque": "its one bearer token is shared by every client, so a forgotten machine couldn't be shut out",
+	"l2tpv3": "it has no authentication to give a machine",
+	"nebula": "its lighthouse reports no sessions and can't refuse a forgotten machine's certificate",
+	"ssh":    "its clients choose their own tunnel address",
+	"toy":    "it's a test protocol",
 }
 
 // managedFor is how protocol's managed clients connect, by its base protocol:
