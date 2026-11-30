@@ -32,3 +32,17 @@ export const ago = (ms) => {
   }
   return "moments ago";
 };
+
+// distinct labels a list so no two of its items read the same: an item whose
+// label another shares gets the end of its key (a device's MAC), as two
+// "haproxy" containers otherwise look like one device listed twice.
+export function distinct(items, label, key) {
+  const n = new Map();
+  for (const it of items) n.set(label(it), (n.get(label(it)) || 0) + 1);
+  return (it) => {
+    const l = label(it);
+    if (n.get(l) < 2) return l;
+    const k = String(key(it) || "");
+    return `${l} (…${k.slice(-5)})`;
+  };
+}

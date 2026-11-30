@@ -338,6 +338,7 @@ func (e *Edge) emitHello(ts time.Time) {
 	h := wire.Hello{
 		Name: e.cfg.Name, Version: buildinfo.Version, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		Interfaces: sensor.InterfaceInfo(e.ifaces()), ActiveTimeout: e.cfg.Flow.ActiveTimeout,
+		Role: wire.RoleEdge,
 	}
 	e.cfg.Out.Emit(wire.Event{Type: wire.TypeHello, TS: ts, Hello: &h})
 }

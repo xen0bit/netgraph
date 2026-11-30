@@ -128,7 +128,7 @@ elk|dagre`, `-theme light|dark`, `-ascii` (no box-drawing characters).
 
 ## Building a policy
 
-Under **Findings → Policy**, or from any connection on the map: right-click an edge or open it,
+Under **Rules → Policy**, or from any connection on the map: right-click an edge or open it,
 and choose **Allow** or **Deny**. Each click adds a rule, ahead of the ones before, and shows
 straight away what would stop in the current window. The draft lives in your browser.
 

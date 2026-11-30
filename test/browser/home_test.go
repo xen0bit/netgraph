@@ -61,17 +61,27 @@ func TestAreasRememberTheirView(t *testing.T) {
 	s.waitFor("Connections", `!document.querySelector("#view-flows").hidden && !document.querySelector("#subtabs").hidden`)
 	s.run(chromedp.Click(`#subtabs [data-tab="dns"]`, chromedp.ByQuery))
 	s.waitFor("DNS", `!document.querySelector("#view-dns").hidden && location.hash.includes("tab=dns")`)
-	s.run(chromedp.Click(`.tabs [data-area="wifi"]`, chromedp.ByQuery))
-	s.waitFor("Wi-Fi with its sub-views", `!document.querySelector("#view-wifi").hidden && !!document.querySelector('#subtabs [data-tab="airspace"]')`)
+	s.run(chromedp.Click(`.tabs [data-area="fleet"]`, chromedp.ByQuery))
+	s.waitFor("Fleet with its sub-views", `!document.querySelector("#view-sensors").hidden && !!document.querySelector('#subtabs [data-tab="agents"]')`)
 	s.run(chromedp.Click(`.tabs [data-area="home"]`, chromedp.ByQuery))
 	s.waitFor("Home with no sub-views", `!document.querySelector("#view-home").hidden && document.querySelector("#subtabs").hidden`)
 	s.run(chromedp.Click(`.tabs [data-area="activity"]`, chromedp.ByQuery))
 	s.waitFor("DNS again", `!document.querySelector("#view-dns").hidden`)
 	s.run(chromedp.Click(`.tabs [data-area="findings"]`, chromedp.ByQuery))
 	s.waitFor("the inbox first", `!document.querySelector("#view-findings").hidden`)
-	s.waitFor("What-if under Findings", `!!document.querySelector("#subtabs #whatif-open")`)
+	s.run(chromedp.Click(`.tabs [data-area="rules"]`, chromedp.ByQuery))
+	s.waitFor("What-if under Rules", `!document.querySelector("#view-policy").hidden && !!document.querySelector("#subtabs #whatif-open")`)
 	s.run(chromedp.Click(`#subtabs #whatif-open`, chromedp.ByQuery))
 	s.waitFor("the What-if dialog", `document.querySelector("#whatif-dialog").open`)
+}
+
+// A link may name an area rather than a view: it opens the area's first view,
+// not the map. Programs live under Devices, and a link to them still works.
+func TestDeepLinkToAnArea(t *testing.T) {
+	s := open(t, window()+"&tab=activity", "")
+	s.waitFor("Connections", `!document.querySelector("#view-flows").hidden && location.hash.includes("tab=flows")`)
+	s = open(t, window()+"&tab=processes", "")
+	s.waitFor("Programs under Devices", `!document.querySelector("#view-processes").hidden && document.querySelector('.tabs [data-area="devices"]').getAttribute("aria-selected") === "true"`)
 }
 
 // A link to a sub-view opens it inside its area.
@@ -198,8 +208,8 @@ func TestSettings(t *testing.T) {
 	s.waitFor("dark", `document.documentElement.dataset.theme === "dark" && localStorage.getItem("netgraph.theme") === "dark"`)
 	s.run(chromedp.Click(`[data-theme-set=""]`, chromedp.ByQuery))
 	s.waitFor("the system's", `!document.documentElement.dataset.theme && !localStorage.getItem("netgraph.theme")`)
-	s.run(chromedp.Click(`#subtabs [data-tab="sensors"]`, chromedp.ByQuery))
-	s.waitFor("Sensors", `!document.querySelector("#view-sensors").hidden`)
+	s.run(chromedp.Click(`.tabs [data-area="fleet"]`, chromedp.ByQuery))
+	s.waitFor("Sensors, under Fleet", `!document.querySelector("#view-sensors").hidden`)
 }
 
 // The app installs its shell, and no answer from the API ever goes in the cache.

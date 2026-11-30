@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/xen0bit/netgraph/internal/agent"
+	"github.com/xen0bit/netgraph/internal/buildinfo"
 	"github.com/xen0bit/netgraph/internal/model"
 )
 
@@ -22,7 +23,7 @@ func (s *Store) RegisterAgent(ctx context.Context, h *agent.Hello, boot string) 
 	_, err := s.w.ExecContext(ctx, `INSERT INTO agents (name, host, os, arch, version, capabilities, boot, seq, first_seen, last_seen)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET host=excluded.host, os=excluded.os, arch=excluded.arch,
-		version=excluded.version, capabilities=excluded.capabilities, boot=excluded.boot, last_seen=excluded.last_seen`,
+		version=excluded.version, capabilities=excluded.capabilities, boot=excluded.boot, last_seen=excluded.last_seen, forgotten=0`,
 		h.Name, h.Host, h.OS, h.Arch, h.Version, string(caps), boot, now, now)
 	return err
 }
@@ -123,7 +124,7 @@ func (s *Store) IngestAgentBatch(ctx context.Context, b *agent.Batch) (map[strin
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agents (name, boot, seq, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET boot=CASE WHEN excluded.boot != '' THEN excluded.boot ELSE boot END,
-		seq=max(seq, excluded.seq), last_seen=excluded.last_seen`, b.Agent, b.Boot, b.Seq, now, now); err != nil {
+		seq=max(seq, excluded.seq), last_seen=excluded.last_seen, forgotten=0`, b.Agent, b.Boot, b.Seq, now, now); err != nil {
 		return nil, err
 	}
 	return counts, tx.Commit()
@@ -133,7 +134,7 @@ func (s *Store) IngestAgentBatch(ctx context.Context, b *agent.Batch) (map[strin
 func (s *Store) Agents(ctx context.Context) ([]model.Agent, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT a.name, a.host, a.os, a.arch, a.version, a.capabilities, a.boot, a.seq, a.first_seen, a.last_seen,
 		(SELECT count(*) FROM agent_processes p WHERE p.agent=a.name), (SELECT count(*) FROM agent_connections c WHERE c.agent=a.name)
-		FROM agents a ORDER BY a.last_seen DESC`)
+		FROM agents a WHERE a.forgotten = 0 ORDER BY a.last_seen DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +147,9 @@ func (s *Store) Agents(ctx context.Context) ([]model.Agent, error) {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(caps), &a.Capabilities)
+		if v := serverVersion(); buildinfo.Older(a.Version, v) {
+			a.UpgradeTo = v
+		}
 		out = append(out, a)
 	}
 	return out, rows.Err()

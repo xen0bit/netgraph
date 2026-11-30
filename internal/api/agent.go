@@ -16,6 +16,16 @@ func (s *Server) registerAgentRoutes() {
 	s.mux.Handle("GET /api/v1/agents", s.require(RoleViewer, s.agents))
 	s.mux.Handle("GET /api/v1/agents/{name}/processes", s.require(RoleViewer, s.agentProcesses))
 	s.mux.Handle("GET /api/v1/agents/{name}/connections", s.require(RoleViewer, s.agentConnections))
+	s.mux.Handle("DELETE /api/v1/agents/{name}", s.require(RoleOperator, s.forgetAgent))
+}
+
+// forgetAgent takes a host agent off the list; what it reported stays until retention.
+func (s *Server) forgetAgent(w http.ResponseWriter, r *http.Request) {
+	if err := s.cfg.Store.ForgetAgent(r.Context(), r.PathValue("name")); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) agentHello(w http.ResponseWriter, r *http.Request) {

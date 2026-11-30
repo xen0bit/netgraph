@@ -658,7 +658,7 @@ func (a *anomalies) sensorSilence(ctx context.Context) error {
 		return nil
 	}
 	stale := now - 2*60*1000
-	rows, err := a.s.r.QueryContext(ctx, `SELECT name, last_seen FROM sensors WHERE last_seen < ? ORDER BY last_seen`, stale)
+	rows, err := a.s.r.QueryContext(ctx, `SELECT name, last_seen FROM sensors WHERE last_seen < ? AND forgotten = 0 ORDER BY last_seen`, stale)
 	if err != nil {
 		return err
 	}

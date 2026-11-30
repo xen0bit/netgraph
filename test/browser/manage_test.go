@@ -47,8 +47,8 @@ func TestManageDecisionBecomesARule(t *testing.T) {
 	postJSON(t, "/api/v1/policies/"+pol.ID+"/activate", nil, nil)
 
 	s := open(t, window(), "")
-	s.run(chromedp.Evaluate(`document.querySelector('[data-tab="findings"]')?.click()`, nil))
-	s.waitFor("Manage under Findings", `!!document.querySelector('#subtabs [data-tab="manage"]')`)
+	s.run(chromedp.Evaluate(`document.querySelector('.tabs [data-area="rules"]')?.click()`, nil))
+	s.waitFor("Blocklists and profiles under Rules", `!!document.querySelector('#subtabs [data-tab="manage"]')`)
 	s.run(chromedp.Click(`#subtabs [data-tab="manage"]`, chromedp.ByQuery))
 	s.waitFor("the saved policy", `document.querySelector("#manage-body")?.textContent.includes("journey")`)
 	s.run(chromedp.Click(`#manage-scan`, chromedp.ByQuery))

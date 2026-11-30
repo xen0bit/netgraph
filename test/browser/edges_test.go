@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// Settings → Edges: an admin enrolls an edge and sees its token once, then
+// Fleet → Edges: an admin enrolls an edge and sees its token once, then
 // writes its listeners, which the server signs; the list shows what each edge
 // was given. A listener is whatever a person typed, so it's only ever a
 // textarea's value: the test saves one holding markup. Invalid JSON is
@@ -65,7 +65,11 @@ func TestEdgesTab(t *testing.T) {
 	s.waitFor("the profile, once", `(() => { const c = document.querySelector("[data-peer-config]"); return !!c && c.textContent.includes("[Interface]") && c.textContent.includes("Address = 10.10.10.2/32") && c.textContent.includes("Endpoint = vpn.example.com:51820"); })()`)
 	s.waitFor("the peer in the list", `[...document.querySelectorAll("table.peers tr")].some((r) => r.textContent.includes("carol-laptop") && r.textContent.includes("10.10.10.2/32"))`)
 
-	// A VPN user: saved with a password, in a group, then disabled.
+	// A VPN user, under VPN → Users: saved with a password, in a group, then disabled.
+	s.eval(`document.querySelector('.tabs [data-area="vpn"]').click()`, nil)
+	s.waitFor("VPN's views", `!!document.querySelector('#subtabs [data-tab="vpnusers"]')`)
+	s.eval(`document.querySelector('#subtabs [data-tab="vpnusers"]').click()`, nil)
+	s.waitFor("the users form", `!!document.querySelector("#vpnusers-body [data-vpnuser-form]")`)
 	s.eval(`(() => {
 		const f = document.querySelector("[data-vpnuser-form]");
 		f.name.value = "carol"; f.password.value = "correct horse"; f.groups.value = "remote, eng";

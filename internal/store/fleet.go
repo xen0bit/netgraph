@@ -128,6 +128,14 @@ func (s *Store) fillFleet(ctx context.Context, sn *model.Sensor, hello wire.Hell
 	if sn.Version == sourceVersion {
 		return nil // a source lives in the server: nothing to set, nothing to upgrade
 	}
+	if hello.Role == wire.RoleEdge {
+		sn.Edge = true
+	} else if err := s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM edges WHERE name = ?)`, sn.Name).Scan(&sn.Edge); err != nil {
+		return err
+	}
+	if sn.Edge {
+		return nil // an edge runs what its controller signs, not these settings
+	}
 	sn.Settable = true
 	want, err := s.SensorConfigOwn(ctx, sn.Name)
 	if err != nil {
@@ -147,3 +155,39 @@ func (s *Store) fillFleet(ctx context.Context, sn *model.Sensor, hello wire.Hell
 
 // sourceVersion is what a source on the server calls itself in its hello.
 const sourceVersion = "source"
+
+// ForgetSensor takes a sensor off the fleet's lists and drops its own
+// settings. What it recorded stays, and refers to its row, so the row stays
+// too: a sensor that reports again is back, with the fleet-wide settings.
+func (s *Store) ForgetSensor(ctx context.Context, name string) error {
+	if name == "" || name == "*" {
+		return fmt.Errorf("%w: name a sensor", ErrInvalid)
+	}
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE sensors SET forgotten = ? WHERE name = ? AND forgotten = 0`, ms(s.cfg.Now()), name)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return fmt.Errorf("%w: no sensor %q", ErrNotFound, name)
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM sensor_config WHERE name = ?`, name)
+		return err
+	})
+}
+
+// ForgetAgent takes a host agent off the list. Its processes and connections
+// stay until retention, as the programs drawn on past windows came from them;
+// an agent that reports again is back.
+func (s *Store) ForgetAgent(ctx context.Context, name string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE agents SET forgotten = ? WHERE name = ? AND forgotten = 0`, ms(s.cfg.Now()), name)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return fmt.Errorf("%w: no agent %q", ErrNotFound, name)
+		}
+		return nil
+	})
+}

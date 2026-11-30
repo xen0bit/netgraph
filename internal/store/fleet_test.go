@@ -150,3 +150,35 @@ func TestSourceHasNoSettings(t *testing.T) {
 		t.Errorf("%+v", sn)
 	}
 }
+
+// Forgetting a sensor takes it off the list and drops its own settings, and
+// leaves what it recorded; reporting again puts it back. Without the row
+// staying, its flows and sessions would lose the sensor they came from.
+func TestForgottenSensorComesBackWhenItReports(t *testing.T) {
+	st := fleetStore(t)
+	ctx := context.Background()
+	var seq uint64
+	reportOf(t, st, &seq, &wire.Hello{Name: "router", Version: "v1.0.0"})
+	if err := st.SetSensorConfig(ctx, "router", wire.SensorConfig{LogLevel: "debug"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ForgetSensor(ctx, "router"); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := st.Sensors(ctx); len(all) != 0 {
+		t.Errorf("forgotten, still listed: %+v", all)
+	}
+	if err := st.ForgetSensor(ctx, "router"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("forgetting twice: %v", err)
+	}
+	if err := st.ForgetSensor(ctx, "*"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("forgetting the fleet: %v", err)
+	}
+	if own, _ := st.SensorConfigOwn(ctx, "router"); own != (wire.SensorConfig{}) {
+		t.Errorf("its settings survived: %+v", own)
+	}
+	sn := reportOf(t, st, &seq, nil, wire.Stats{Uptime: time.Minute})
+	if sn.Name != "router" {
+		t.Errorf("%+v", sn)
+	}
+}

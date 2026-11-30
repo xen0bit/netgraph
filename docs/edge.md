@@ -163,7 +163,7 @@ closed, and a flow from an address the session did not hold are not.
 ## VPN users
 
 Users can be kept once, at the server, instead of in each listener. Manage them
-on **Settings → Edges** in the web UI, or through the API:
+under **VPN → Users** in the web UI, or through the API:
 
 ```sh
 curl -X PUT -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
@@ -195,7 +195,7 @@ Their listeners keep their own users.
 ## WireGuard profiles
 
 The server can make a WireGuard peer for a person's device. Use **Peers** on
-Settings → Edges, or the API:
+Fleet → Edges, or the API:
 
 ```sh
 curl -X POST -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \

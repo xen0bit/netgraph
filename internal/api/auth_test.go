@@ -360,3 +360,29 @@ func TestSensorSettingsRoles(t *testing.T) {
 		t.Errorf("no sensor named: %d", resp.StatusCode)
 	}
 }
+
+// Forgetting a sensor or an agent is an operator's, and says when there was
+// nothing to forget.
+func TestForgetRoles(t *testing.T) {
+	srv, st, _ := authServer(t, Config{IngestToken: "ingest", ReadToken: "read", OperatorToken: "operator"})
+	ctx := context.Background()
+	if _, err := st.Ingest(ctx, "attic", "b", []wire.Event{{Seq: 1, Type: wire.TypeHello, TS: time.Now(), Hello: &wire.Hello{Name: "attic"}}}); err != nil {
+		t.Fatal(err)
+	}
+	del := func(token, path string) int {
+		resp, _ := do(t, srv, call{method: "DELETE", path: path, token: token})
+		return resp.StatusCode
+	}
+	if got := del("read", "/api/v1/sensors/attic"); got != http.StatusForbidden {
+		t.Errorf("a viewer forgot a sensor: %d", got)
+	}
+	if got := del("operator", "/api/v1/sensors/attic"); got != http.StatusNoContent {
+		t.Errorf("%d", got)
+	}
+	if got := del("operator", "/api/v1/sensors/attic"); got != http.StatusNotFound {
+		t.Errorf("forgot twice: %d", got)
+	}
+	if got := del("operator", "/api/v1/agents/nobody"); got != http.StatusNotFound {
+		t.Errorf("an agent that never was: %d", got)
+	}
+}

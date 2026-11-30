@@ -212,6 +212,7 @@ func New(cfg Config) *Server {
 	s.mux.Handle("DELETE /api/v1/map/pins", s.require(RoleOperator, s.deleteMapPins))
 	s.mux.Handle("GET /api/v1/sensors/{name}/config", s.require(RoleViewer, s.sensorConfig))
 	s.mux.Handle("PUT /api/v1/sensors/{name}/config", s.require(RoleOperator, s.setSensorConfig))
+	s.mux.Handle("DELETE /api/v1/sensors/{name}", s.require(RoleOperator, s.forgetSensor))
 	s.mux.Handle("PUT /api/v1/devices/{mac}/label", s.require(RoleOperator, s.setLabel))
 	s.mux.Handle("PUT /api/v1/devices/{mac}/profile", s.require(RoleOperator, s.setProfile))
 	s.mux.Handle("POST /api/v1/devices/{mac}/link", s.require(RoleOperator, s.decideLink))
@@ -876,6 +877,15 @@ func (s *Server) sensorConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, c)
+}
+
+// forgetSensor takes a sensor off the fleet's lists; what it recorded stays.
+func (s *Server) forgetSensor(w http.ResponseWriter, r *http.Request) {
+	if err := s.cfg.Store.ForgetSensor(r.Context(), r.PathValue("name")); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) setSensorConfig(w http.ResponseWriter, r *http.Request) {

@@ -758,6 +758,9 @@ type Sensor struct {
 	// UpgradeTo is the server's version, if this sensor's is older. Nothing upgrades it:
 	// a router's software is its owner's to change.
 	UpgradeTo string `json:"upgrade_to,omitempty"`
+	// Edge is set for a netgraph-edge, which reports as a sensor does but
+	// takes its configuration as signed listeners, not sensor settings.
+	Edge bool `json:"edge,omitempty"`
 	// Settable is false for a source inside the server, which has no settings to push.
 	Settable bool `json:"settable,omitempty"`
 	// Config is what's been asked of this sensor alone, InEffect what it last said it's
@@ -1898,6 +1901,8 @@ type Agent struct {
 	LastSeen     int64    `json:"last_seen"`
 	Processes    int      `json:"processes"`
 	Connections  int      `json:"connections"`
+	// UpgradeTo is the server's version, if this agent's is older. Nothing upgrades it.
+	UpgradeTo string `json:"upgrade_to,omitempty"`
 }
 
 // Program is one program a host agent reported in a window: what it

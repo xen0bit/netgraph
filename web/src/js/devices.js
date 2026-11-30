@@ -1,7 +1,7 @@
 // What the Devices area shows beyond its table: what a device is, when devices
 // were seen, and which private addresses may be known devices. Every value that
 // came off the network goes through esc().
-import { esc, stamp, clock, units } from "./util.js";
+import { esc, stamp, clock, units, distinct } from "./util.js";
 
 // A type's server name is the map's icon name; these are the words for people.
 export const typeNames = { router: "Router", ap: "Access point", switch: "Network switch", phone: "Phone", tablet: "Tablet", laptop: "Computer", tv: "TV or streamer", speaker: "Speaker", printer: "Printer", camera: "Camera", nas: "Storage (NAS)", server: "Server", game: "Game console", iot: "Smart home" };
@@ -52,10 +52,11 @@ export function presenceHTML(p) {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(d);
   }
+  const name = distinct(p.devices, (d) => d.label, (d) => d.id);
   const named = [...groups.entries()].sort(([a], [b]) => (!a) - (!b) || a.localeCompare(b));
   const rows = named.map(([owner, list]) => `${owner || groups.size > 1 ? `<h3 class="presence-owner">${owner ? esc(owner) : "No owner"}</h3>` : ""}${list.map((d) => `<div class="presence-row">
-    <button type="button" class="row-link" data-open="${esc(d.id)}"><b>${esc(d.label)}</b>${d.type ? ` <span class="muted">${esc(typeName(d.type))}</span>` : ""}</button>
-    <div class="presence-track" role="img" aria-label="${esc(`${d.label}: ${d.intervals.map(([a, b]) => `${short(a)} to ${short(b)}`).join(", ")}`)}">${d.intervals.map(([a, b]) => `<span title="${esc(`${short(a)} to ${short(b)}`)}" style="left:${pct(a).toFixed(2)}%;width:${(pct(b) - pct(a)).toFixed(2)}%"></span>`).join("")}</div>
+    <button type="button" class="row-link" data-open="${esc(d.id)}"><b>${esc(name(d))}</b>${d.type ? ` <span class="muted">${esc(typeName(d.type))}</span>` : ""}</button>
+    <div class="presence-track" role="img" aria-label="${esc(`${name(d)}: ${d.intervals.map(([a, b]) => `${short(a)} to ${short(b)}`).join(", ")}`)}">${d.intervals.map(([a, b]) => `<span title="${esc(`${short(a)} to ${short(b)}`)}" style="left:${pct(a).toFixed(2)}%;width:${(pct(b) - pct(a)).toFixed(2)}%"></span>`).join("")}</div>
   </div>`).join("")}`).join("");
   return `<div class="presence">
     <div class="presence-row axis"><span></span><div class="taxis"><span>${esc(short(p.from))}</span><span>${esc(short(p.to))}</span></div></div>
