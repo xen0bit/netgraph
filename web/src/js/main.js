@@ -627,8 +627,21 @@ function openSession(v) {
   updateTitle();
   ++entityReq;
   state.open = `vpn:${v.id}`;
-  $("#panel-body").innerHTML = sessionDetail(v);
-  $("#panel-body").onclick = (e) => {
+  $("#panel-body").innerHTML = sessionDetail(v, can("admin"));
+  $("#panel-body").onclick = async (e) => {
+    const d = e.target.closest("[data-vpn-disconnect]");
+    if (d) {
+      const said = $("#panel-body [data-vpn-said]");
+      d.disabled = true;
+      try {
+        await send("POST", `vpn/sessions/${encodeURIComponent(d.dataset.vpnDisconnect)}/disconnect`, {});
+        said.textContent = "Asked the edge to end it.";
+      } catch (err) {
+        said.textContent = err.message;
+        d.disabled = false;
+      }
+      return;
+    }
     const b = e.target.closest("[data-vpn-filter]");
     if (!b) return;
     state.filter = b.dataset.vpnFilter;
@@ -892,6 +905,8 @@ async function renderEdges(seq, users = state.tab === "vpnusers") {
         const box = $("#edge-editor [data-peer-made]");
         box.innerHTML = madeHTML(r);
         box.querySelector("[data-peer-config]").textContent = r.config;
+        const qr = qrSVG(r.config, `${r.peer.name}'s WireGuard profile, as a QR code`);
+        if (qr) box.querySelector("[data-peer-qr]").append(qr);
         box.querySelector("[data-copy]").dataset.copy = r.config;
         box.querySelector("[data-peer-download]").onclick = () => {
           const a = document.createElement("a");

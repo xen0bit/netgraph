@@ -51,6 +51,11 @@ type Controller struct {
 
 	PollEvery     time.Duration // default 30s
 	ConfirmWithin time.Duration // default 60s
+	KickEvery     time.Duration // default 5s
+
+	// Kick ends a session the controller signed a kick for (edgeconf.Kick):
+	// a person disconnecting someone. Nil, kicks are not fetched.
+	Kick func(edgeconf.Kick) error
 
 	// Apply reconciles the listeners to the directory and reports each one's
 	// error by name; Edge.ApplyListeners in production.
@@ -90,6 +95,9 @@ func (c *Controller) defaults() {
 	}
 	if c.ConfirmWithin <= 0 {
 		c.ConfirmWithin = time.Minute
+	}
+	if c.KickEvery <= 0 {
+		c.KickEvery = 5 * time.Second
 	}
 	if c.HTTP == nil {
 		c.HTTP = &http.Client{Timeout: 30 * time.Second}
@@ -156,6 +164,9 @@ func (c *Controller) setAccess(p map[string]edgeconf.Access) map[string]string {
 // Run enrolls if it must, then polls for configuration until ctx ends.
 func (c *Controller) Run(ctx context.Context) {
 	c.defaults()
+	if c.Kick != nil {
+		go c.kickLoop(ctx)
+	}
 	for {
 		if err := c.step(ctx); err != nil && ctx.Err() == nil {
 			c.Logger.Warn("edge: controller", "err", err)
@@ -189,6 +200,55 @@ func (c *Controller) step(ctx context.Context) error {
 		return nil
 	}
 	return c.apply(ctx, s, b)
+}
+
+// kickLoop fetches the kicks the controller has for this edge, more often
+// than configuration, since a person is waiting on one.
+func (c *Controller) kickLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(c.KickEvery):
+		}
+		if c.Credential() == "" {
+			continue
+		}
+		if err := c.kicks(ctx); err != nil && ctx.Err() == nil {
+			c.Logger.Warn("edge: kicks", "err", err)
+		}
+	}
+}
+
+// kicks runs each kick that verifies under the controller's key, for this
+// edge and not expired, and tells the controller how each went. One that
+// doesn't verify is neither run nor answered: it expires at the controller.
+func (c *Controller) kicks(ctx context.Context) error {
+	resp, err := c.do(ctx, http.MethodGet, "/api/v1/edge/kicks", nil, true)
+	if err != nil || len(resp) == 0 {
+		return err
+	}
+	var all []edgeconf.Signed
+	if err := json.Unmarshal(resp, &all); err != nil {
+		return fmt.Errorf("edge: kicks: %w", err)
+	}
+	for _, s := range all {
+		k, err := edgeconf.OpenKick(c.Key, s, c.Name, time.Now())
+		if err != nil {
+			c.Logger.Warn("edge: a kick that doesn't verify", "err", err)
+			continue
+		}
+		result := ""
+		if err := c.Kick(k); err != nil {
+			result = err.Error()
+		}
+		c.Logger.Info("edge: kicked a session at the controller's word", "session", k.Session, "result", result)
+		body, _ := json.Marshal(map[string]any{"id": k.ID, "error": result})
+		if _, err := c.do(ctx, http.MethodPost, "/api/v1/edge/kicks/done", body, true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Controller) enroll(ctx context.Context) error {

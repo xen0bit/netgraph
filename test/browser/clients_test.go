@@ -117,10 +117,41 @@ func TestQRCodeMatchesAnotherEncoder(t *testing.T) {
 			t.Errorf("%q, mask %d (version %d): got a %d-module code that differs from python-qrcode's", c.Text, c.Mask, c.Version, len(rows))
 		}
 	}
+	// Versions 11 to 40, for a WireGuard profile: rows in hex.
+	raw, err = os.ReadFile("testdata/qr_golden_large.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var large struct {
+		Codes []struct {
+			Text       string   `json:"text"`
+			Mask       int      `json:"mask"`
+			Version    int      `json:"version"`
+			MinVersion int      `json:"min_version"`
+			Rows       []string `json:"rows"`
+		} `json:"codes"`
+	}
+	if err := json.Unmarshal(raw, &large); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range large.Codes {
+		arg, _ := json.Marshal(c.Text)
+		var rows []string
+		s.run(chromedp.Evaluate(`(async () => { const { qrMatrix } = await import("/js/qr.js");
+			return qrMatrix(`+string(arg)+`, `+strconv.Itoa(c.Mask)+`, `+strconv.Itoa(c.MinVersion)+`).map((r) => {
+				const bits = r.map((d) => d ? "1" : "0").join("") + "000".slice(0, (4 - r.length % 4) % 4);
+				let h = ""; for (let i = 0; i < bits.length; i += 4) h += parseInt(bits.slice(i, i + 4), 2).toString(16);
+				return h; }); })()`, &rows,
+			func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }))
+		if strings.Join(rows, "\n") != strings.Join(c.Rows, "\n") {
+			t.Errorf("%d bytes, mask %d (version %d): got a %d-module code that differs from python-qrcode's", len(c.Text), c.Mask, c.Version, len(rows))
+		}
+	}
+
 	var none bool
-	s.run(chromedp.Evaluate(`(async () => { const { qrMatrix } = await import("/js/qr.js"); return qrMatrix("x".repeat(214)) === null && qrMatrix("x".repeat(213)) !== null; })()`, &none,
+	s.run(chromedp.Evaluate(`(async () => { const { qrMatrix } = await import("/js/qr.js"); return qrMatrix("x".repeat(2332)) === null && qrMatrix("x".repeat(2331)) !== null; })()`, &none,
 		func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }))
 	if !none {
-		t.Error("214 bytes made a code, or 213 didn't")
+		t.Error("2332 bytes made a code, or 2331 didn't")
 	}
 }

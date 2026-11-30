@@ -140,6 +140,7 @@ func managedClients(t *testing.T) {
 				_, err := composeErr("exec", "-T", "managed", "ping", "-c1", "-W1", "10.78.0.30")
 				return err == nil
 			})
+			var held session
 			waitFor(t, name+"'s session at the server", time.Minute, func() bool {
 				all, err := sessions()
 				if err != nil {
@@ -154,7 +155,26 @@ func managedClients(t *testing.T) {
 						if s.Protocol != tc.protocol || s.Auth != tc.auth || !strings.HasPrefix(s.Outer, strings.Replace(tc.edge, ".10", ".60", 1)+":") || (tc.protocol == "amneziawg" && s.Name != name) {
 							t.Errorf("%s's session: %+v", name, s)
 						}
+						held = s
 						return true
+					}
+				}
+				return false
+			})
+
+			// An admin disconnects it: the edge ends it through the protocol,
+			// and the session closes as kicked.
+			if _, err := adminCall("POST", fmt.Sprintf("/api/v1/vpn/sessions/%d/disconnect", held.ID), nil); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, name+"'s session to end as kicked", time.Minute, func() bool {
+				all, err := sessions()
+				if err != nil {
+					return false
+				}
+				for _, s := range all {
+					if s.ID == held.ID {
+						return s.End != nil && s.Reason == "kicked"
 					}
 				}
 				return false

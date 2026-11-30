@@ -169,7 +169,12 @@ captured but not attributed, and the edge says so once.
 version with its Ed25519 key (`serve -edge-key-file`); the edge verifies it
 against the controller key it was given (`-controller-key`), for its own name,
 newer than what it runs, before it parses or writes anything. A bundle names
-listeners and nothing else: no commands, and no paths. A protocol option that
+listeners and nothing else: no commands, and no paths. The one other thing the
+controller signs for an edge is a kick (`edgeconf.Kick`): end one open session, named by
+the edge's run, its number for it and when it opened, under a signing domain of its own,
+for that edge, expiring in minutes. It changes no configuration and runs nothing; the
+protocol ends the session, and every veepin server registers how
+(`SetSessionEnder`, `vpn/kick_test.go`). A protocol option that
 takes a file arrives as the file's content, and the edge refuses one sent as a
 path (`CheckOptions`, against each protocol's declared options). Each version is
 commit-confirmed: an edge that can't confirm it with the controller within a

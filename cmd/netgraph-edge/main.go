@@ -232,6 +232,18 @@ func run(args []string) error {
 	if ctl != nil {
 		ctl.Apply = e.ApplyListeners
 		ctl.SetAccess = e.SetAccess
+		// A kick names a session by this run's numbering: a kick for an
+		// earlier run of the edge names nothing here.
+		boot := ""
+		if shipper != nil {
+			boot = shipper.Boot()
+		}
+		ctl.Kick = func(k edgeconf.Kick) error {
+			if k.Boot != boot {
+				return edge.ErrNoSession
+			}
+			return e.KickSession(k.Session, k.Opened)
+		}
 		if err := e.SetAccess(ctl.AppliedAccess()); err != nil {
 			log.Error("edge: access policy", "err", err)
 		}

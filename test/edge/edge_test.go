@@ -52,6 +52,7 @@ func waitFor(t *testing.T, what string, timeout time.Duration, check func() bool
 }
 
 type session struct {
+	ID       int64      `json:"id"`
 	Sensor   string     `json:"sensor"`
 	Listener string     `json:"listener"`
 	Protocol string     `json:"protocol"`

@@ -88,8 +88,37 @@ type Edge struct {
 	mu       sync.Mutex
 	captures map[string]*tunCapture // listener name -> its TUN's capture
 	warned   map[string]bool        // protocols already said not to report sessions
+	sessions map[uint64]kickable    // open sessions, by the number this edge gave them
 	changed  chan struct{}          // a listener started or stopped: say hello again
 	started  time.Time
+}
+
+// kickable is how to end one open session: its server, and the server's
+// own ID for it.
+type kickable struct {
+	srv    client.SessionKicker
+	hubID  uint64
+	opened time.Time
+}
+
+// ErrNoSession is KickSession's answer for a session this edge doesn't have
+// open.
+var ErrNoSession = errors.New("edge: no such session open")
+
+// KickSession ends the session this edge numbered id, if it is open and
+// opened at opened (to the millisecond): a person disconnecting someone, at
+// the controller's word. The session closes as "kicked".
+func (e *Edge) KickSession(id uint64, opened time.Time) error {
+	e.mu.Lock()
+	s, ok := e.sessions[id]
+	e.mu.Unlock()
+	if !ok || s.opened.UnixMilli() != opened.UnixMilli() {
+		return ErrNoSession
+	}
+	if s.srv == nil {
+		return client.ErrNotKickable
+	}
+	return s.srv.KickSession(s.hubID, s.opened)
 }
 
 type tunCapture struct {
@@ -116,7 +145,7 @@ func New(cfg Config) *Edge {
 			return capture.OpenLive(capture.LiveConfig{Interface: iface, RingBytes: ring})
 		}
 	}
-	e := &Edge{cfg: cfg, log: cfg.Logger, captures: map[string]*tunCapture{}, warned: map[string]bool{},
+	e := &Edge{cfg: cfg, log: cfg.Logger, captures: map[string]*tunCapture{}, warned: map[string]bool{}, sessions: map[uint64]kickable{},
 		changed: make(chan struct{}, 1)}
 	isLocal := sensor.LocalAddr
 	e.local.Store(&isLocal)
@@ -201,7 +230,8 @@ func (e *Edge) Run(ctx context.Context) error {
 // hook its sessions and capture its TUN.
 func (e *Edge) listenerStarted(cfg supervisor.ListenerConfig, srv client.Server) {
 	if sr, ok := srv.(client.SessionReporter); ok {
-		sr.SetSessionHook(e.sessionHook(cfg))
+		kicker, _ := srv.(client.SessionKicker)
+		sr.SetSessionHook(e.sessionHook(cfg, kicker))
 	} else {
 		e.mu.Lock()
 		first := !e.warned[cfg.Protocol]
@@ -259,7 +289,7 @@ func (e *Edge) listenerStopped(cfg supervisor.ListenerConfig, srv client.Server)
 
 // sessionHook turns one listener's session events into vpn_session events.
 // The hub calls it serially, so its ID map needs no lock of its own.
-func (e *Edge) sessionHook(cfg supervisor.ListenerConfig) func(client.SessionEvent) {
+func (e *Edge) sessionHook(cfg supervisor.ListenerConfig, kicker client.SessionKicker) func(client.SessionEvent) {
 	ids := map[uint64]uint64{}
 	return func(ev client.SessionEvent) {
 		id, ok := ids[ev.ID]
@@ -272,9 +302,18 @@ func (e *Edge) sessionHook(cfg supervisor.ListenerConfig) func(client.SessionEve
 		}
 		if ev.Open {
 			e.acc.sessionOpen(cfg.Name, id, ev.User, ev.Addrs)
+			e.mu.Lock()
+			if e.sessions == nil {
+				e.sessions = map[uint64]kickable{}
+			}
+			e.sessions[id] = kickable{srv: kicker, hubID: ev.ID, opened: ev.Time}
+			e.mu.Unlock()
 		} else {
 			delete(ids, ev.ID)
 			e.acc.sessionClose(cfg.Name, id)
+			e.mu.Lock()
+			delete(e.sessions, id)
+			e.mu.Unlock()
 		}
 		e.cfg.Out.Emit(wire.Event{Type: wire.TypeVPNSession, TS: ev.Time, VPNSession: &wire.VPNSession{
 			Listener: cfg.Name, Protocol: cfg.Protocol, ID: id, Open: ev.Open,
