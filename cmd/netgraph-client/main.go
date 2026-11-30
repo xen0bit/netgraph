@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -136,6 +137,9 @@ func runRun(args []string) error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+	if err := enrollFromEnv(*stateDir); err != nil {
+		return err
+	}
 	st, err := loadState(*stateDir)
 	if err != nil {
 		return err
@@ -154,6 +158,29 @@ func runRun(args []string) error {
 		}
 	}
 	return sup.run(ctx)
+}
+
+// enrollFromEnv enrolls a machine that isn't yet, when its environment
+// holds the server and a one-time token ($NETGRAPH_SERVER,
+// $NETGRAPH_ENROLL_TOKEN, and $NETGRAPH_CLIENT_NAME or the hostname): so a
+// container or an installed service starts with one step. An enrolled
+// machine ignores them: the token is spent.
+func enrollFromEnv(stateDir string) error {
+	if _, err := os.Stat(filepath.Join(stateDir, stateFile)); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	server, tok := os.Getenv("NETGRAPH_SERVER"), os.Getenv("NETGRAPH_ENROLL_TOKEN")
+	if server == "" || tok == "" {
+		return nil
+	}
+	args := []string{"-server", server, "-state-dir", stateDir}
+	if n := os.Getenv("NETGRAPH_CLIENT_NAME"); n != "" {
+		args = append(args, "-name", n)
+	}
+	if ca := os.Getenv("NETGRAPH_CA_FILE"); ca != "" {
+		args = append(args, "-ca-file", ca)
+	}
+	return runEnroll(args)
 }
 
 // envBool reads a true/false setting from the environment, or def.

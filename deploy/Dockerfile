@@ -4,6 +4,7 @@
 #   docker build -f deploy/Dockerfile --target server -t netgraph .
 #   docker build -f deploy/Dockerfile --target agent -t netgraph-agent .
 #   docker build -f deploy/Dockerfile --target edge -t netgraph-edge .
+#   docker build -f deploy/Dockerfile --target client -t netgraph-client .
 #
 # Released images are built by goreleaser from its own binaries instead
 # (deploy/goreleaser.Dockerfile); this file is for local use and test/lab.
@@ -27,6 +28,8 @@ RUN tags=embed_web; [ -s internal/asn/ip2asn-combined.tsv.gz ] && [ -s internal/
         -o /out/netgraph-agent ./cmd/netgraph-agent \
  && go build -trimpath -ldflags "-s -w -X github.com/xen0bit/netgraph/internal/buildinfo.Version=${VERSION}" \
         -o /out/netgraph-edge ./cmd/netgraph-edge \
+ && go build -trimpath -ldflags "-s -w -X github.com/xen0bit/netgraph/internal/buildinfo.Version=${VERSION}" \
+        -o /out/netgraph-client ./cmd/netgraph-client \
  && mkdir -p /out/data
 
 # The sensor needs CAP_NET_RAW (cap_add: [NET_RAW]) and nothing else. It runs
@@ -67,4 +70,19 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/netgraph-edge /usr/bin/netgraph-edge
 ENTRYPOINT ["/usr/bin/netgraph-edge"]
+CMD ["run"]
+
+# netgraph-client: the loader, which runs whichever roles the server asks of
+# this machine (sensor, agent, edge, vpn), fetched from the server's signed
+# release, never baked in. Between them the roles exec ip, iptables, nft and
+# sysctl, so Debian. It doesn't update itself: the image's tag is what
+# updates the loader. deploy/compose/client.yml has what each role needs.
+FROM debian:bookworm-slim AS client
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends iproute2 iptables nftables procps ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/netgraph-client /usr/bin/netgraph-client
+ENV NETGRAPH_CLIENT_SELF_UPDATE=false
+VOLUME /var/lib/netgraph-client
+ENTRYPOINT ["/usr/bin/netgraph-client"]
 CMD ["run"]

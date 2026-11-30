@@ -1,0 +1,43 @@
+# netgraph-client on a Linux host, in a container: it runs whatever roles the
+# server asks of this machine, within NETGRAPH_CLIENT_ROLES, from the server's
+# signed release. Under Fleet → Clients, add the machine and copy its token:
+#
+#   NETGRAPH_SERVER=https://netgraph.lan:8443 NETGRAPH_ENROLL_TOKEN=... \
+#   NETGRAPH_CLIENT_ROLES=sensor,agent docker compose -f client.yml up -d
+#
+# The first start spends the token for the machine's own credential, kept in
+# the state volume; later starts use that, and the token (one-time, and
+# expired within a day) is no longer needed.
+#
+# What each role needs from the host; drop what the roles you allow don't use:
+#   sensor  NET_RAW, the host's network (network_mode: host)
+#   agent   the host's PIDs (pid: host), SYS_PTRACE and DAC_READ_SEARCH to
+#           read other users' /proc/<pid>/fd; BPF and PERFMON for -events=bpf
+#   edge    NET_ADMIN, NET_RAW and /dev/net/tun: TUNs, NAT and its nftables table
+#   vpn     NET_ADMIN and /dev/net/tun: the tunnel and its routes
+services:
+  netgraph-client:
+    image: ${NETGRAPH_CLIENT_IMAGE:-ghcr.io/xen0bit/netgraph-client:latest}
+    network_mode: host
+    pid: host
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN, SYS_PTRACE, DAC_READ_SEARCH]
+    devices: [/dev/net/tun]
+    read_only: true
+    tmpfs: [/run, /tmp]
+    volumes:
+      - netgraph-client:/var/lib/netgraph-client
+    environment:
+      NETGRAPH_SERVER: ${NETGRAPH_SERVER:?set NETGRAPH_SERVER}
+      NETGRAPH_ENROLL_TOKEN: ${NETGRAPH_ENROLL_TOKEN:-}
+      NETGRAPH_CLIENT_ROLES: ${NETGRAPH_CLIENT_ROLES:?set NETGRAPH_CLIENT_ROLES, e.g. sensor,agent}
+      NETGRAPH_CLIENT_SENSOR_FLAGS: ${NETGRAPH_CLIENT_SENSOR_FLAGS:-}
+      NETGRAPH_CLIENT_AGENT_FLAGS: ${NETGRAPH_CLIENT_AGENT_FLAGS:-}
+      NETGRAPH_CLIENT_EDGE_FLAGS: ${NETGRAPH_CLIENT_EDGE_FLAGS:-}
+      NETGRAPH_CLIENT_VPN_FLAGS: ${NETGRAPH_CLIENT_VPN_FLAGS:-}
+    # Named after the host (network_mode: host shares its hostname); set
+    # NETGRAPH_CLIENT_NAME to the name it was added under if that differs.
+    restart: unless-stopped
+
+volumes:
+  netgraph-client:
