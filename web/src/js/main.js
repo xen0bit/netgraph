@@ -2396,7 +2396,7 @@ async function openEntity(id, { anomaly } = {}) {
   const autoLabel = d.attrs?.auto_label || "";
   const hiddenAttrs = new Set(["user_label", "auto_label", "user_type", "owner", "groups", "same_as", "not_same_as", "link_copied"]);
   const attrs = Object.entries(d.attrs || {}).filter(([k]) => !hiddenAttrs.has(k))
-    .map(([k, v]) => `<dt>${esc(k)}</dt><dd${String(v).includes("\n") ? ' class="lines"' : ""}>${esc(v)}</dd>`).join("");
+    .map(([k, v]) => `<dt>${esc(k)}</dt><dd${String(v).includes("\n") ? ' class="lines"' : ""}>${esc(attrValue(k, v))}</dd>`).join("");
   const rename = d.kind === "device" ? `
     <form class="rename" autocomplete="off">
       <input name="label" maxlength="64" aria-label="Device name" value="${esc(userLabel)}" placeholder="${esc(userLabel ? autoLabel : d.label || "Name this device")}">
@@ -2513,6 +2513,10 @@ function filterFor(d) {
   if (d.kind === "site") return `domain:*${d.key}`;
   return filterTerm(`${d.kind}:${d.key}`);
 }
+
+// attrValue is an attribute as a person reads it: a moment (joined) as a
+// time, not unix milliseconds.
+const attrValue = (k, v) => (/^(joined|first_seen|last_seen)$/.test(k) && /^\d{12,14}$/.test(String(v)) ? stamp(Number(v)) : v);
 
 // openRest explains a graph's "N more destinations" (or "N more clients")
 // node: what Top N left out for one device, and the ways to see it.

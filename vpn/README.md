@@ -335,8 +335,10 @@ capabilities it needs, so no root shell or setcap step.
 
 ### Verifying a release
 
-Each GitHub release carries `checksums.txt`, a cosign signature over it, and a
-CycloneDX SBOM per binary. The signature is **keyless**: it is bound to this
+veepin is released with netgraph, from the netgraph repository. Each release
+carries `checksums.txt`, a cosign signature over it, and a CycloneDX SBOM per
+binary, and `release.json`, the manifest `netgraph-client` checks, signed with
+netgraph's release key (`netgraph release verify -dir` checks it). The signature is **keyless**: it is bound to this
 repository's release workflow through GitHub's OIDC identity, so there is no
 long-lived signing key to trust, and verification checks *which workflow built
 the artifact* rather than *who holds a key*.
@@ -345,7 +347,7 @@ the artifact* rather than *who holds a key*.
 cosign verify-blob checksums.txt \
   --certificate checksums.txt.pem \
   --signature checksums.txt.sig \
-  --certificate-identity-regexp 'https://github[.]com/xen0bit/veepin/[.]github/workflows/release[.]yml@.*' \
+  --certificate-identity-regexp 'https://github[.]com/xen0bit/netgraph/[.]github/workflows/release[.]yml@.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum -c checksums.txt --ignore-missing
 ```
