@@ -269,9 +269,22 @@ page asks for it once and keeps it in the browser. Over HTTPS or on localhost it
 can be installed as an app; only the app's own files are stored, never data from
 the API.
 
-It has seven areas, on keys `1` to `7`: **Home**, **Map**, **Devices**,
-**Activity** (Connections, Destinations, DNS, Facts), **Findings** (Anomalies,
-Incidents, Insights, What-if), **Wi-Fi** and **Settings** (General, Sensors).
+Its areas are on the keys `1` and up, in this order:
+
+| Area | Views |
+|---|---|
+| **Home** | what's new, who's here, the last day |
+| **Map** | the window's devices, names, destinations and programs |
+| **Devices** | Devices, Programs (named by host agents), Presence, To confirm, Passport |
+| **Activity** | Connections, Destinations, DNS, Facts, Pulse, Internet |
+| **VPN** | Sessions an edge reported, and the Users who may log in to them |
+| **Findings** | Inbox, This window (anomalies), Incidents, Insights |
+| **Rules** | Policy, Blocklists and profiles, and What-if |
+| **Wi-Fi** | Networks, Airspace: shown once a monitor-mode sensor has heard a network |
+| **Fleet** | Clients, Sensors, Agents and Edges: every machine that reports here |
+| **Settings** | theme, saved views, the archive, the DNS server, the audit log |
+
+A link may name a view (`#tab=dns`) or an area (`#tab=activity`, its first view).
 
 - **Home:** where a bare address lands. Whether sensors are reporting, what's new
   since you were last here (a gap of over half an hour starts a new visit, and
@@ -332,16 +345,25 @@ Incidents, Insights, What-if), **Wi-Fi** and **Settings** (General, Sensors).
   outages (minutes with several attempts outward and none answered), with a plain verdict.
   It's delay and loss, not speed, and a slow site reads the same as a slow line. Anywhere
   other than the router, "upstream" and "here" mean less. Ask answers "why is it slow?" from this.
-- **Settings:** theme, saved views, the commands to add a sensor to this server, what this
-  browser remembers, and what the server holds.
+- **Settings:** theme, saved views, the commands to add a standalone sensor to this
+  server, what this browser remembers, and what the server holds.
+- **Fleet:** every machine that reports here. **Clients** are machines running
+  [netgraph-client](clients.md): add one with its roles and the page shows its
+  one-time token and the commands, once. Each client's panel changes its roles,
+  connects its VPN role through an edge, re-enrolls it or forgets it.
+  **Sensors**, **Agents** and **Edges** list each kind with its version, health and
+  settings. A sensor or agent that's gone can be forgotten from its panel: it
+  leaves the list, what it recorded stays, and it comes back if it reports again.
+  A source the server runs itself (its DNS server) is marked Built in.
 - **Window:** pick presets (15 minutes to 90 days, or **All** the server
   holds), type times, shift with ◀ ▶ or `[` `]`, or drag across the traffic
   timeline to zoom into a slice. The thin strip under it is everything held,
   with the window marked: click or drag on it to move the window there.
   **Live** follows now and refreshes as sensors deliver. Past raw retention
   (14 days by default), a window is answered from hourly rollups.
-- **Filter:** the same syntax as the TUI. Press `/` and it suggests keys, values
-  and devices; each term becomes a chip you can remove. **Save view** keeps the
+- **Filter:** the same syntax as the TUI and `-filter` ([the terms](#choosing-a-window)),
+  `-` in front of a term to leave out what it matches. Press `/` and it suggests
+  keys, values and devices; each term becomes a chip you can remove. **Save view** keeps the
   view, filter, map options and window length in this browser, under Saved views
   and in the palette. A saved view opens as that length up to now.
 - **Find** (`f`): devices by MAC, name or label, addresses, DNS names and
@@ -361,8 +383,10 @@ Incidents, Insights, What-if), **Wi-Fi** and **Settings** (General, Sensors).
   Drag empty space to pan and scroll to zoom. Click a node for its details and
   an edge for its connections. Drag a node to pin it there for everyone who
   uses this server. Shift-drag selects several nodes, to hide or unpin them.
-  Right-click anything for what you can do with it, including asking what
-  would happen if an edge were blocked. Double-click "N more destinations" or a
+  Right-click anything for what you can do with it: **Filter to this** (any node:
+  a device, name, address, network, program, sensor or fingerprint, and "N more"
+  for that device's other clients or destinations), **Leave this out**, or ask what
+  would happen if an edge were blocked. A node the filter can't name says why. Double-click "N more destinations" or a
   site to open it in place, and again to close it.
 
   With a [host agent](agent.md) on a device, **Processes** (on by default)
@@ -398,7 +422,8 @@ Incidents, Insights, What-if), **Wi-Fi** and **Settings** (General, Sensors).
   device and destination, and a marked node's details start with why.
 - **Tables:** devices, connections, DNS, facts, Wi-Fi networks and
   sensors. Click a row for details, and a column's header to sort by it
-  (again to reverse, a third time for the table's own order). Connections,
+  (again to reverse, a third time for the table's own order). Hover a row for
+  each value's **⋯**: filter to it, add it to the filter, or leave it out. Connections,
   lookups and facts stop at the API's default number of rows (1000, 500
   and 2000); the bar above the table says so and **Load more** fetches the
   next page and appends it. **CSV** downloads the rows as shown and **All
