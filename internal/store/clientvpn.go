@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
+	"encoding/pem"
 	"errors"
 	"time"
 )
@@ -23,13 +25,24 @@ type ClientVPNCred struct {
 	NotAfter  time.Time
 }
 
-// PutClientVPNCred records a client's credential, replacing what it had.
+// PutClientVPNCred records a client's credential, replacing what it had. A
+// certificate for another key, or for another listener, is revoked: a
+// renewal for the same key isn't, as the machine still holds that key.
 func (s *Store) PutClientVPNCred(ctx context.Context, c ClientVPNCred) error {
 	var na int64
 	if !c.NotAfter.IsZero() {
 		na = c.NotAfter.UnixMilli()
 	}
-	_, err := s.w.ExecContext(ctx, `INSERT INTO client_vpn_creds (client, edge, listener, protocol, secret, verifier, secret_sum, cert, key_sum, not_after, updated)
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := revokeVPNCertTx(ctx, tx, c.Client, c.Edge+"\x00"+c.Listener+"\x00"+c.KeySum); err != nil {
+			return err
+		}
+		return putClientVPNCredTx(ctx, tx, c, na)
+	})
+}
+
+func putClientVPNCredTx(ctx context.Context, tx *sql.Tx, c ClientVPNCred, na int64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO client_vpn_creds (client, edge, listener, protocol, secret, verifier, secret_sum, cert, key_sum, not_after, updated)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (client) DO UPDATE SET edge = excluded.edge, listener = excluded.listener, protocol = excluded.protocol,
 		secret = excluded.secret, verifier = excluded.verifier, secret_sum = excluded.secret_sum, cert = excluded.cert,
@@ -38,9 +51,94 @@ func (s *Store) PutClientVPNCred(ctx context.Context, c ClientVPNCred) error {
 	return err
 }
 
-// DeleteClientVPNCred forgets a client's credential.
+// DeleteClientVPNCred forgets a client's credential, revoking its
+// certificate.
 func (s *Store) DeleteClientVPNCred(ctx context.Context, client string) error {
-	_, err := s.w.ExecContext(ctx, `DELETE FROM client_vpn_creds WHERE client = ?`, client)
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := revokeVPNCertTx(ctx, tx, client, ""); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM client_vpn_creds WHERE client = ?`, client)
+		return err
+	})
+}
+
+// revokeVPNCertTx records a client's current certificate as revoked, unless
+// it's for the same edge, listener and key as keep ("edge\x00listener\x00keysum"),
+// or has run out. "" revokes it whatever it is.
+func revokeVPNCertTx(ctx context.Context, tx *sql.Tx, client, keep string) error {
+	var edge, listener, certPEM, keySum string
+	err := tx.QueryRowContext(ctx, `SELECT edge, listener, cert, key_sum FROM client_vpn_creds WHERE client = ?`, client).Scan(&edge, &listener, &certPEM, &keySum)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && certPEM == "") {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if keep != "" && keep == edge+"\x00"+listener+"\x00"+keySum {
+		return nil
+	}
+	b, _ := pem.Decode([]byte(certPEM))
+	if b == nil {
+		return nil
+	}
+	cert, err := x509.ParseCertificate(b.Bytes)
+	if err != nil || cert.SerialNumber == nil || !time.Now().Before(cert.NotAfter) {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO vpn_revoked (serial, client, not_after, revoked) VALUES (?, ?, ?, ?) ON CONFLICT (serial) DO NOTHING`,
+		cert.SerialNumber.Text(16), client, cert.NotAfter.UnixMilli(), time.Now().UnixMilli())
+	return err
+}
+
+// VPNRevoked lists the revoked certificates that haven't run out yet, by
+// serial (hex), and forgets the rest.
+func (s *Store) VPNRevoked(ctx context.Context) (map[string]time.Time, error) {
+	now := time.Now().UnixMilli()
+	if s.w != nil {
+		if _, err := s.w.ExecContext(ctx, `DELETE FROM vpn_revoked WHERE not_after <= ?`, now); err != nil {
+			return nil, err
+		}
+	}
+	return s.vpnRevoked(ctx, now)
+}
+
+// VPNRevokedNow is VPNRevoked without forgetting anything, for a reader
+// inside a write (an edge's signing).
+func (s *Store) VPNRevokedNow(ctx context.Context) (map[string]time.Time, error) {
+	return s.vpnRevoked(ctx, time.Now().UnixMilli())
+}
+
+func (s *Store) vpnRevoked(ctx context.Context, now int64) (map[string]time.Time, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT serial, not_after FROM vpn_revoked WHERE not_after > ?`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var serial string
+		var na int64
+		if err := rows.Scan(&serial, &na); err != nil {
+			return nil, err
+		}
+		out[serial] = time.UnixMilli(na).UTC()
+	}
+	return out, rows.Err()
+}
+
+// VPNCRL is the VPN CA's revocation list as last kept, "" if none.
+func (s *Store) VPNCRL(ctx context.Context) (string, error) {
+	var crl string
+	err := s.r.QueryRowContext(ctx, `SELECT crl FROM vpn_ca WHERE id = 1`).Scan(&crl)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return crl, err
+}
+
+// SetVPNCRL keeps the VPN CA's revocation list.
+func (s *Store) SetVPNCRL(ctx context.Context, crl string) error {
+	_, err := s.w.ExecContext(ctx, `UPDATE vpn_ca SET crl = ? WHERE id = 1`, crl)
 	return err
 }
 

@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,8 +43,10 @@ import (
 //     server keeps it, as it keeps a WireGuard peer's preshared key: random,
 //     made for one machine, and deleted when the machine is forgotten.
 //   - A protocol that takes client certificates (IKEv2, OpenVPN) gets one the
-//     server's VPN CA signs for a key the client made, short-lived and renewed
-//     while the client polls, since these servers keep no revocation list.
+//     server's VPN CA signs for a key the client made, renewed while the
+//     client polls. One taken back before it runs out (the machine forgotten,
+//     disconnected, or holding a new key) goes on the revocation list the CA
+//     signs, which the listener gets with the next bundle.
 //   - WireGuard keeps its peers (wgpeers.go).
 //
 // Every managed client authenticates as "<name>@client", which no VPN user may
@@ -81,8 +84,9 @@ type managedProto struct {
 	copyFiles []string
 	// usersFile is the listener's users file option, for secrets.
 	usersFile string
-	// trust is the listener file holding CAs that verify client certificates.
-	trust string
+	// trust is the listener file holding CAs that verify client certificates,
+	// and crl the one holding the revocation list.
+	trust, crl string
 	// defaults are client options a managed client always gets.
 	defaults map[string]string
 }
@@ -96,8 +100,8 @@ var managedProtos = map[string]managedProto{
 	"sstp":       {kind: credPlain, server: "server", user: "user", secret: "password", port: "port", ca: "ca", usersFile: "users-file"},
 	"l2tp":       {kind: credPlain, server: "server", user: "user", secret: "password", port: "port", copy: []string{"psk"}, usersFile: "users-file"},
 	"softether":  {kind: credPlain, server: "server", user: "user", secret: "password", port: "port", ca: "ca", usersFile: "users-file"},
-	"ikev2":      {kind: credCert, server: "gateway", user: "local-id", ca: "ca", trust: "client-ca"},
-	"openvpn":    {kind: credCert, server: "remote", port: "port", ca: "ca", copy: []string{"cipher", "auth", "key-direction"}, copyFiles: []string{"tls-auth", "tls-crypt"}, trust: "ca"},
+	"ikev2":      {kind: credCert, server: "gateway", user: "local-id", ca: "ca", trust: "client-ca", crl: "crl"},
+	"openvpn":    {kind: credCert, server: "remote", port: "port", ca: "ca", copy: []string{"cipher", "auth", "key-direction"}, copyFiles: []string{"tls-auth", "tls-crypt"}, trust: "ca", crl: "crl-verify"},
 	"wireguard":  {kind: credPeer},
 }
 
@@ -185,15 +189,104 @@ func keep(c store.ClientVPNCred) store.ClientVPNCred {
 // VPN CA and client certificates.
 
 const (
-	certLife  = 72 * time.Hour // a forgotten client's certificate works this long at most
+	certLife  = 72 * time.Hour // how long a certificate lasts; revoking it ends it sooner
 	certRenew = 48 * time.Hour // renewed once it has less than this left
 )
+
+// vpnCRL is the CA's revocation list naming exactly revoked (serials in
+// hex): kept, if that's what it names, so a bundle carrying it stays the same,
+// or a new one, fresh.
+func vpnCRL(kept string, revoked map[string]time.Time, ca *x509.Certificate, key *ecdsa.PrivateKey) (crl string, fresh bool, err error) {
+	if b, _ := pem.Decode([]byte(kept)); b != nil {
+		if l, err := x509.ParseRevocationList(b.Bytes); err == nil && l.CheckSignatureFrom(ca) == nil && len(l.RevokedCertificateEntries) == len(revoked) {
+			same := true
+			for _, e := range l.RevokedCertificateEntries {
+				if _, ok := revoked[e.SerialNumber.Text(16)]; !ok {
+					same = false
+					break
+				}
+			}
+			if same {
+				return kept, false, nil
+			}
+		}
+	}
+	now := time.Now().UTC()
+	tmpl := &x509.RevocationList{Number: big.NewInt(now.UnixMilli()), ThisUpdate: now, NextUpdate: now.Add(certLife)}
+	serials := slices.Sorted(maps.Keys(revoked))
+	for _, s := range serials {
+		n, ok := new(big.Int).SetString(s, 16)
+		if !ok {
+			continue
+		}
+		tmpl.RevokedCertificateEntries = append(tmpl.RevokedCertificateEntries, x509.RevocationListEntry{SerialNumber: n, RevocationTime: now})
+	}
+	der, err := x509.CreateRevocationList(rand.Reader, tmpl, ca, key)
+	if err != nil {
+		return "", false, err
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der})), true, nil
+}
+
+// ensureVPNCRL signs a new revocation list and keeps it, if the kept one
+// doesn't name what's revoked now. It runs before an edge is signed, which
+// then finds it as it is; there's nothing to do until the CA exists.
+func (s *Server) ensureVPNCRL(ctx context.Context) error {
+	if c, err := s.cfg.Store.VPNCACert(ctx); err != nil || c == "" {
+		return err
+	}
+	ca, key, err := s.vpnCA(ctx)
+	if err != nil {
+		return err
+	}
+	revoked, err := s.cfg.Store.VPNRevoked(ctx)
+	if err != nil {
+		return err
+	}
+	kept, err := s.cfg.Store.VPNCRL(ctx)
+	if err != nil {
+		return err
+	}
+	crl, fresh, err := vpnCRL(kept, revoked, ca, key)
+	if err != nil || !fresh {
+		return err
+	}
+	return s.cfg.Store.SetVPNCRL(ctx, crl)
+}
+
+// signingCRL is the revocation list for a bundle being signed, which only
+// reads: the one ensureVPNCRL kept, or, if a revocation came after it, one
+// made now and not kept.
+func (s *Server) signingCRL(ctx context.Context) (string, error) {
+	certPEM, keyPEM, err := s.cfg.Store.VPNCA(ctx, func() (string, string, error) { return "", "", errors.New("the server has no VPN CA yet") })
+	if err != nil {
+		return "", err
+	}
+	ca, key, err := parseVPNCA(certPEM, keyPEM)
+	if err != nil {
+		return "", err
+	}
+	revoked, err := s.cfg.Store.VPNRevokedNow(ctx)
+	if err != nil {
+		return "", err
+	}
+	kept, err := s.cfg.Store.VPNCRL(ctx)
+	if err != nil {
+		return "", err
+	}
+	crl, _, err := vpnCRL(kept, revoked, ca, key)
+	return crl, err
+}
 
 func (s *Server) vpnCA(ctx context.Context) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 	certPEM, keyPEM, err := s.cfg.Store.VPNCA(ctx, makeVPNCA)
 	if err != nil {
 		return nil, nil, err
 	}
+	return parseVPNCA(certPEM, keyPEM)
+}
+
+func parseVPNCA(certPEM, keyPEM string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 	cb, _ := pem.Decode([]byte(certPEM))
 	kb, _ := pem.Decode([]byte(keyPEM))
 	if cb == nil || kb == nil {
@@ -418,8 +511,10 @@ func splitEndpoint(ep string) (string, string) {
 }
 
 // expandManaged adds a listener's managed clients to it as it's signed: their
-// secrets or verifiers to its users file, or the VPN CA to the CAs it trusts.
-func expandManaged(l *edgeconf.Listener, creds []store.ClientVPNCred, caCert string) error {
+// secrets or verifiers to its users file, or the VPN CA to the CAs it trusts,
+// with the CA's revocation list.
+func expandManaged(l *edgeconf.Listener, mc managedSigning) error {
+	creds, caCert := mc.creds, mc.caCert
 	m, err := managedFor(l.Protocol)
 	if err != nil {
 		return err
@@ -468,6 +563,12 @@ func expandManaged(l *edgeconf.Listener, creds []store.ClientVPNCred, caCert str
 			t += "\n"
 		}
 		l.Files[m.trust] = t + caCert
+		if m.crl != "" && mc.crl != "" {
+			if l.Files[m.crl] != "" {
+				return fmt.Errorf("%s takes the VPN CA's revocation list for its managed clients: leave %s out", l.Protocol, m.crl)
+			}
+			l.Files[m.crl] = mc.crl
+		}
 	}
 	return nil
 }
@@ -534,8 +635,10 @@ func (s *Server) ensureVPNCA(ctx context.Context, draft []byte) error {
 	}
 	for _, l := range d.Listeners {
 		if m, err := managedFor(l.Protocol); l.ManagedClients && err == nil && m.kind == credCert {
-			_, _, err := s.vpnCA(ctx)
-			return err
+			if _, _, err := s.vpnCA(ctx); err != nil {
+				return err
+			}
+			return s.ensureVPNCRL(ctx)
 		}
 	}
 	return nil

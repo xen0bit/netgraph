@@ -216,6 +216,11 @@ func (s *Server) signer(ctx context.Context, edge string, strict bool) func(uint
 		if mc.creds, err = s.cfg.Store.ClientVPNCreds(ctx, edge); err != nil {
 			return nil, err
 		}
+		if mc.caCert != "" {
+			if mc.crl, err = s.signingCRL(ctx); err != nil {
+				return nil, err
+			}
+		}
 		b, err := expand(edge, d, creds, peers, mc, strict)
 		if err != nil {
 			return nil, badRequest{err}
@@ -234,6 +239,9 @@ func (s *Server) signer(ctx context.Context, edge string, strict bool) func(uint
 type managedSigning struct {
 	creds  []store.ClientVPNCred
 	caCert string
+	// crl is the CA's revocation list, for the listeners that take its
+	// certificates.
+	crl string
 }
 
 // badRequest marks an error that is the request's fault.
@@ -322,7 +330,7 @@ func expand(edge string, d edgeDraft, creds []store.VPNCredential, peers []store
 			l.Files["users-file"] = file.String()
 		}
 		if dl.ManagedClients {
-			if err := expandManaged(&l, mc.creds, mc.caCert); err != nil {
+			if err := expandManaged(&l, mc); err != nil {
 				return b, fmt.Errorf("listener %q: %w", l.Name, err)
 			}
 		}

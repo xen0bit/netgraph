@@ -211,6 +211,9 @@ func (s *Store) DeleteClient(ctx context.Context, name string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sensor_config WHERE name = ?`, name); err != nil {
 			return err
 		}
+		if err := revokeVPNCertTx(ctx, tx, name, ""); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM client_vpn_creds WHERE client = ?`, name); err != nil {
 			return err
 		}
