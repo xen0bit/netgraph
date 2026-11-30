@@ -61,7 +61,7 @@ export function issuedHTML(r, origin) {
   -controller-key /etc/netgraph-edge/controller.pub \\
   -enroll-token-file /etc/netgraph-edge/enroll.token`;
   return `<h3>Enrollment for ${esc(r.edge)}</h3>
-    <p>Shown once. Put these two files on the edge, then start it. The token is spent on first contact; the edge keeps its own credential after that.</p>
+    <p>Shown once. Put these two files on the edge, then start it within a day: the token is spent on first contact, and expires unspent after 24 hours. The edge keeps its own credential after that.</p>
     <dl class="facts-list">
       <dt>/etc/netgraph-edge/enroll.token</dt><dd><code class="mono">${esc(r.token)}</code> <button type="button" data-copy="${esc(r.token)}">Copy</button></dd>
       <dt>/etc/netgraph-edge/controller.pub</dt><dd><code class="mono">${esc(r.controller_key.trim())}</code> <button type="button" data-copy="${esc(r.controller_key.trim())}">Copy</button></dd>

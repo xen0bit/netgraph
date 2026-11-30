@@ -83,8 +83,8 @@ func (s *Shipper) FetchConfig(ctx context.Context) (SensorConfig, error) {
 		return out, err
 	}
 	req.Header.Set(HeaderSensor, s.cfg.Sensor)
-	if s.cfg.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+s.cfg.Token)
+	if tok := s.token(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
