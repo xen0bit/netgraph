@@ -128,5 +128,7 @@ export function peersHTML(edge, peers) {
 export function madeHTML(r) {
   return `<p>The profile for <b>${esc(r.peer.name)}</b>, at ${esc(r.peer.address)}. Shown once: the server doesn't keep its private key.</p>
     <pre class="mono" data-peer-config></pre>
-    <div class="actions"><button type="button" data-copy="">Copy</button> <button type="button" data-peer-download="${esc(r.peer.name)}">Download ${esc(r.peer.name)}.conf</button></div>`;
+    <div class="actions"><button type="button" data-copy="">Copy</button> <button type="button" data-peer-download="${esc(r.peer.name)}">Download ${esc(r.peer.name)}.conf</button></div>
+    <p class="muted">Or scan it with the WireGuard app on a phone. The code holds the private key: show it only to the device it's for.</p>
+    <div class="qr-box" data-peer-qr></div>`;
 }

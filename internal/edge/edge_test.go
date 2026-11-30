@@ -202,12 +202,42 @@ func listenerCfg(name string) supervisor.ListenerConfig {
 func TestSessionIDsAreUniqueAcrossRebuilds(t *testing.T) {
 	var out recorder
 	e := &Edge{cfg: Config{Out: &out}, acc: newAccess(nil, slog.Default())}
-	first := e.sessionHook(listenerCfg("office"))
-	second := e.sessionHook(listenerCfg("office")) // the same listener, rebuilt
+	first := e.sessionHook(listenerCfg("office"), nil)
+	second := e.sessionHook(listenerCfg("office"), nil) // the same listener, rebuilt
 	first(client.SessionEvent{ID: 1, Open: true, User: "alice"})
 	second(client.SessionEvent{ID: 1, Open: true, User: "bob"})
 	evs := out.of(wire.TypeVPNSession)
 	if evs[0].VPNSession.ID == evs[1].VPNSession.ID {
 		t.Fatalf("two sessions share edge ID %d", evs[0].VPNSession.ID)
+	}
+}
+
+// A kick names the session by the edge's number for it and when it opened;
+// the edge ends it through its server, which reports it closed as "kicked".
+// A kick for a session opened at another time, or no longer open, does
+// nothing.
+func TestKickSession(t *testing.T) {
+	var out recorder
+	e := &Edge{cfg: Config{Out: &out}, acc: newAccess(nil, slog.Default())}
+	var hub client.SessionHub
+	hub.SetSessionHook(e.sessionHook(listenerCfg("office"), &hub))
+	ended := false
+	hubID := hub.OpenSession(client.SessionEvent{User: "carol"})
+	hub.SetSessionEnder(hubID, func() { ended = true })
+	open := out.of(wire.TypeVPNSession)[0]
+	id, opened := open.VPNSession.ID, open.TS
+
+	if err := e.KickSession(id, opened.Add(time.Second)); !errors.Is(err, ErrNoSession) || ended {
+		t.Fatalf("another opening: %v", err)
+	}
+	if err := e.KickSession(id, opened); err != nil || !ended {
+		t.Fatalf("kick: %v, ended %v", err, ended)
+	}
+	evs := out.of(wire.TypeVPNSession)
+	if last := evs[len(evs)-1].VPNSession; last.Open || last.Reason != "kicked" || last.ID != id {
+		t.Fatalf("close %+v", last)
+	}
+	if err := e.KickSession(id, opened); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("a closed session: %v", err)
 	}
 }

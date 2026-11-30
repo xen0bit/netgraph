@@ -35,6 +35,7 @@ func (s *Server) registerEdgeRoutes() {
 
 	s.registerVPNUserRoutes()
 	s.registerWGPeerRoutes()
+	s.registerKickRoutes()
 
 	s.mux.HandleFunc("POST /api/v1/edge/enroll", s.edgeEnroll)
 	s.mux.HandleFunc("GET /api/v1/edge/config", s.edgeFetchConfig)

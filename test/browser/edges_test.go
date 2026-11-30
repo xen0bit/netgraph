@@ -62,7 +62,8 @@ func TestEdgesTab(t *testing.T) {
 		const f = document.querySelector('[data-peer-form="branch-1"]');
 		f.listener.value = "office"; f.name.value = "carol-laptop"; f.endpoint.value = "vpn.example.com";
 		f.requestSubmit(); return true; })()`, nil)
-	s.waitFor("the profile, once", `(() => { const c = document.querySelector("[data-peer-config]"); return !!c && c.textContent.includes("[Interface]") && c.textContent.includes("Address = 10.10.10.2/32") && c.textContent.includes("Endpoint = vpn.example.com:51820"); })()`)
+	s.waitFor("the profile, once", `(() => { const c = document.querySelector("[data-peer-config]"); return !!c && c.textContent.includes("[Interface]") && c.textContent.includes("Address = 10.10.10.2/32") && c.textContent.includes("Endpoint = vpn.example.com:51820") &&
+		(document.querySelector("[data-peer-qr] svg.qr path")?.getAttribute("d") || "").length > 1000; })()`)
 	s.waitFor("the peer in the list", `[...document.querySelectorAll("table.peers tr")].some((r) => r.textContent.includes("carol-laptop") && r.textContent.includes("10.10.10.2/32"))`)
 
 	// A VPN user, under VPN → Users: saved with a password, in a group, then disabled.

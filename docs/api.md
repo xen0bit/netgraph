@@ -109,6 +109,7 @@ are unix milliseconds.
 | `POST /api/v1/agent/events` | host-agent process/connection/actual batch; agent token |
 | `GET /api/v1/agent/policy` | active policy, profile and mode for an agent; agent token |
 | `GET /api/v1/vpn/sessions` | `[{id, sensor, listener, protocol, user, auth, name, prefixes, outer, start, end, reason, flows, bytes_out, bytes_in}]`: the VPN sessions edges reported that overlap the window, newest first (`limit`, default 500). `user` is the identity the handshake proved and `auth` how (`public-key`, `certificate`, `eap-mschapv2`, `password`, `password+totp` or `psk`), `prefixes` the inner addresses the session held, `outer` where it connected from; `end` is absent while it is open. `flows` and the bytes are the connections attributed to it ([edge.md](edge.md)) |
+| `POST /api/v1/vpn/sessions/{id}/disconnect` | asks the session's edge to end it (`202`); its close then says `kicked`. `409` once it has ended, `404` for no such session. Admin; not under `-no-auth` |
 | `GET /api/v1/edges` | `[{name, created, enrolled, awaiting_enrollment, version, updated, confirmed_version, confirmed_at, report}]`: enrolled edges, the configuration version each was given and the one it confirmed, and what it said (`report`: listeners that aren't running, by name, or why it refused or rolled back a version). Never a configuration or a credential. Viewer |
 | `POST /api/v1/edges/{name}/enrollment` | creates the edge, or re-enrolls it (revoking its credential): `{edge, token, controller_key}`. The token is shown once, spent by the edge, and expires unspent after 24 hours. Admin; `403` under `-no-auth`, `503` without `-edge-key-file` |
 | `GET /api/v1/edges/{name}/config` | the configuration as written: `{edge, version, issued, listeners}`. It holds listener keys and passwords. Admin |
@@ -123,6 +124,8 @@ are unix milliseconds.
 | `POST /api/v1/edge/enroll` | the edge's: `{edge, token}` → `{credential}`, once per token |
 | `POST /api/v1/ingest` (from an edge) | a controlled edge's batches carry its credential instead of the ingest token, accepted only when `X-Netgraph-Sensor` is that edge's name |
 | `GET /api/v1/edge/config` | the edge's, with its credential as a bearer token and `X-Netgraph-Sensor`: the signed configuration `{bundle, sig}`, or `204` |
+| `GET /api/v1/edge/kicks` | the edge's: `[{bundle, sig}]`, each a kick (`edgeconf.Kick`) signed for it, until it answers or the kick expires |
+| `POST /api/v1/edge/kicks/done` | the edge's: `{id, error}`, the kick done or why not. Spends it |
 | `POST /api/v1/edge/confirm` | the edge's: `{version, errors}` once it runs a version (or refused or rolled one back). `409` for a version never issued |
 | `GET /api/v1/clients` | `[{name, roles, awaiting_enrollment, enroll_expires, enrolled, last_seen, version, os, arch, allowed, running, vpn_key, vpn, health}]` (`health`: by role, `{version, since, restarts, last_exit, last_exit_at}` as the client last said): the machines enrolled to run [netgraph-client](clients.md). Never a credential. Viewer |
 | `POST /api/v1/clients/{name}/enrollment` | `{roles}` → `{client, token, url, expires}`: creates the client, or re-enrolls it (revoking its credential). Roles are `sensor`, `agent`, `edge` and `vpn`. The token is shown once and expires unspent after 24 hours. Admin; `403` under `-no-auth` |

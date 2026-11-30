@@ -1,12 +1,14 @@
-// A QR code (ISO/IEC 18004) for an onboarding link: byte mode, error
-// correction level M, versions 1 to 10 (up to 213 bytes). It draws only
-// squares from the bits of the text, so the text can't add anything to the
-// page; anything longer gets no code.
+// A QR code (ISO/IEC 18004) for an onboarding link or a WireGuard profile:
+// byte mode, error correction level M, versions 1 to 40 (up to 2331 bytes).
+// It draws only squares from the bits of the text, so the text can't add
+// anything to the page; anything longer gets no code.
 
 // Error-correction codewords per block, and blocks, for level M by version.
-const ECC = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];
-const BLOCKS = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
-export const MAX_VERSION = 10;
+const ECC = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28,
+  28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
+const BLOCKS = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28,
+  29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49];
+export const MAX_VERSION = 40;
 
 // rawModules is how many modules of a version hold codewords and remainder
 // bits: everything but the finder, timing, alignment, format and version
@@ -211,7 +213,7 @@ class Matrix {
 function alignment(v, n) {
   if (v === 1) return [];
   const count = Math.floor(v / 7) + 2;
-  const step = Math.ceil((v * 4 + 4) / (count * 2 - 2)) * 2;
+  const step = v === 32 ? 26 : Math.ceil((v * 4 + 4) / (count * 2 - 2)) * 2;
   const out = [6];
   for (let pos = n - 7; out.length < count; pos -= step) out.splice(1, 0, pos);
   return out;
@@ -219,10 +221,10 @@ function alignment(v, n) {
 
 // qrMatrix encodes text as rows of booleans (dark is true), or returns null
 // when it's too long. mask picks a mask pattern; by default the one the
-// standard's penalty rules prefer.
-export function qrMatrix(text, mask = -1) {
+// standard's penalty rules prefer. minVersion is for tests.
+export function qrMatrix(text, mask = -1, minVersion = 1) {
   const bytes = [...new TextEncoder().encode(String(text))];
-  let v = 1;
+  let v = Math.max(1, minVersion);
   for (; v <= MAX_VERSION; v++) if (4 + (v < 10 ? 8 : 16) + bytes.length * 8 <= dataCodewords(v) * 8) break;
   if (v > MAX_VERSION) return null;
   const bits = [];

@@ -16,7 +16,7 @@ export const authSays = {
   psk: "Every client shares one key: the user is whatever name a key-holder sent",
 };
 
-const reasonText = { disconnected: "Disconnected", expired: "Expired", unreachable: "Unreachable", shutdown: "Edge stopped" };
+const reasonText = { disconnected: "Disconnected", expired: "Expired", unreachable: "Unreachable", shutdown: "Edge stopped", kicked: "Disconnected by an admin" };
 
 // short shortens a WireGuard key, which is a name too long for a column.
 const short = (u) => (/^[A-Za-z0-9+/]{43}=$/.test(u) ? `${u.slice(0, 10)}…` : u);
@@ -67,7 +67,7 @@ export function sessionsSpec(when) {
 // sessionDetail is one session, in the details panel. Its addresses link to
 // their connections: a filter on the address, which the panel says is wider
 // than the session if the address was held by someone else at another time.
-export function sessionDetail(v) {
+export function sessionDetail(v, admin) {
   const addrs = (v.prefixes || []).map((p) => p.replace(/\/(32|128)$/, ""));
   return `<h2 class="mono">${esc(v.user)}</h2>
     <p>${esc(authSays[v.auth] || "A VPN session")}${v.auth ? ` (<code>${esc(v.auth)}</code>)` : ""}.</p>
@@ -81,5 +81,8 @@ export function sessionDetail(v) {
       <dt>connections</dt><dd>${Number(v.flows)}: ${bytes(v.bytes_out)} sent, ${bytes(v.bytes_in)} received</dd>
     </dl>
     ${addrs.length ? `<p>${addrs.map((a) => `<button type="button" data-vpn-filter="ip:${esc(a)}">Connections from ${esc(a)}</button>`).join(" ")}</p>
-    <p class="muted">That shows every connection from the address in the window, including any from whoever held it before or after this session.</p>` : ""}`;
+    <p class="muted">That shows every connection from the address in the window, including any from whoever held it before or after this session.</p>` : ""}
+    ${admin && !v.end ? `<h3>Disconnect</h3>
+    <p class="muted">The edge ends the session within seconds. The client may connect again if its credential still stands: to keep it out, disable the user or forget the machine.</p>
+    <p><button type="button" data-vpn-disconnect="${Number(v.id)}">Disconnect</button> <span data-vpn-said role="status"></span></p>` : ""}`;
 }

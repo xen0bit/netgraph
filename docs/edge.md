@@ -276,6 +276,21 @@ What the policy doesn't cover:
 - Connections that were already established when a rule changed: they keep
   going, and only new ones meet the new rule.
 
+## Disconnecting someone
+
+An admin opens an open session under VPN and presses **Disconnect**
+(`POST /api/v1/vpn/sessions/{id}/disconnect`). The server queues a kick for the
+edge, which fetches it within five seconds, signed with the controller's key
+like a bundle but under a domain of its own, for that edge, and good for five
+minutes. It names the session by the edge's run and number for it and when it
+opened, so it can't end a later session that took the same number. The edge
+ends it the protocol's way: it closes the connection, deletes the IKE or ISAKMP
+SA, reaps the OpenVPN client, or drops the WireGuard peer's keys. The session
+then closes with reason `kicked`.
+
+A kick changes no configuration. A client whose credential still stands can
+connect again; to keep it out, disable the user or forget the machine.
+
 ## Reading it
 
 - `GET /api/v1/vpn/sessions?from=&to=` lists the sessions that overlap the
@@ -294,4 +309,4 @@ This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
 - Sessions for the other protocols (SSH, Nebula, MASQUE, L2TPv3).
 - One port for every TLS protocol. Each listener has its own port today, and a
   GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
-- Kicking a session from the server, and QR codes for WireGuard profiles.
+- QR codes for anything but a WireGuard profile and a client's onboarding link.
