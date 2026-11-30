@@ -25,20 +25,30 @@ var ClientRoles = []string{RoleSensor, RoleAgent, RoleEdge, RoleVPN}
 // Client is an enrolled (or enrolling) machine as a person sees it: never its
 // credential.
 type Client struct {
-	Name           string            `json:"name"`
-	Created        time.Time         `json:"created"`
-	Roles          []string          `json:"roles"`
-	AwaitingEnroll bool              `json:"awaiting_enrollment"`
-	EnrollExpires  *time.Time        `json:"enroll_expires,omitempty"`
-	Enrolled       *time.Time        `json:"enrolled,omitempty"`
-	LastSeen       *time.Time        `json:"last_seen,omitempty"`
-	Version        string            `json:"version,omitempty"`
-	OS             string            `json:"os,omitempty"`
-	Arch           string            `json:"arch,omitempty"`
-	Allowed        []string          `json:"allowed"`
-	Running        map[string]string `json:"running"`
-	VPNKey         string            `json:"vpn_key,omitempty"`
-	VPN            *ClientVPN        `json:"vpn,omitempty"`
+	Name           string                `json:"name"`
+	Created        time.Time             `json:"created"`
+	Roles          []string              `json:"roles"`
+	AwaitingEnroll bool                  `json:"awaiting_enrollment"`
+	EnrollExpires  *time.Time            `json:"enroll_expires,omitempty"`
+	Enrolled       *time.Time            `json:"enrolled,omitempty"`
+	LastSeen       *time.Time            `json:"last_seen,omitempty"`
+	Version        string                `json:"version,omitempty"`
+	OS             string                `json:"os,omitempty"`
+	Arch           string                `json:"arch,omitempty"`
+	Allowed        []string              `json:"allowed"`
+	Running        map[string]string     `json:"running"`
+	VPNKey         string                `json:"vpn_key,omitempty"`
+	VPN            *ClientVPN            `json:"vpn,omitempty"`
+	Health         map[string]RoleHealth `json:"health"`
+}
+
+// RoleHealth is how one of a client's roles is doing, as it last said.
+type RoleHealth struct {
+	Version    string     `json:"version,omitempty"`
+	Since      *time.Time `json:"since,omitempty"`
+	Restarts   int        `json:"restarts"`
+	LastExit   string     `json:"last_exit,omitempty"`
+	LastExitAt *time.Time `json:"last_exit_at,omitempty"`
 }
 
 // ClientVPN is the WireGuard peer a person made for a client's vpn role.
@@ -62,7 +72,8 @@ type ClientReport struct {
 	Allowed  []string          `json:"allowed"`
 	Running  map[string]string `json:"running"`
 	VPNKey   string            `json:"vpn_key,omitempty"`
-	LastSeen time.Time         `json:"-"`
+	Health   map[string]RoleHealth
+	LastSeen time.Time `json:"-"`
 }
 
 // ErrNoClient is returned for a client that doesn't exist, or a credential
@@ -138,8 +149,16 @@ func (s *Store) ClientByCredential(ctx context.Context, secretHash []byte) (stri
 func (s *Store) ReportClient(ctx context.Context, name string, r ClientReport) error {
 	allowed, _ := json.Marshal(r.Allowed)
 	running, _ := json.Marshal(r.Running)
-	_, err := s.w.ExecContext(ctx, `UPDATE clients SET last_seen = ?, version = ?, os = ?, arch = ?, allowed = ?, running = ?, vpn_key = ? WHERE name = ?`,
-		r.LastSeen.UnixMilli(), clip(r.Version, 64), clip(r.OS, 32), clip(r.Arch, 32), string(allowed), string(running), clip(r.VPNKey, 64), name)
+	health := map[string]RoleHealth{}
+	for role, h := range r.Health {
+		if slices.Contains(ClientRoles, role) {
+			h.Version, h.LastExit = clip(h.Version, 64), clip(h.LastExit, 256)
+			health[role] = h
+		}
+	}
+	hj, _ := json.Marshal(health)
+	_, err := s.w.ExecContext(ctx, `UPDATE clients SET last_seen = ?, version = ?, os = ?, arch = ?, allowed = ?, running = ?, vpn_key = ?, health = ? WHERE name = ?`,
+		r.LastSeen.UnixMilli(), clip(r.Version, 64), clip(r.OS, 32), clip(r.Arch, 32), string(allowed), string(running), clip(r.VPNKey, 64), string(hj), name)
 	return err
 }
 
@@ -203,7 +222,7 @@ func (s *Store) DeleteClient(ctx context.Context, name string) error {
 // Clients lists the enrolled and enrolling clients.
 func (s *Store) Clients(ctx context.Context) ([]Client, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT name, created, roles, enroll_hash IS NOT NULL, enroll_expires, enrolled, last_seen,
-		version, os, arch, allowed, running, vpn_key, vpn FROM clients ORDER BY name`)
+		version, os, arch, allowed, running, vpn_key, vpn, health FROM clients ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -213,9 +232,9 @@ func (s *Store) Clients(ctx context.Context) ([]Client, error) {
 		var c Client
 		var created int64
 		var expires, enrolled, seen sql.NullInt64
-		var roles, allowed, running, vpn string
+		var roles, allowed, running, vpn, health string
 		if err := rows.Scan(&c.Name, &created, &roles, &c.AwaitingEnroll, &expires, &enrolled, &seen,
-			&c.Version, &c.OS, &c.Arch, &allowed, &running, &c.VPNKey, &vpn); err != nil {
+			&c.Version, &c.OS, &c.Arch, &allowed, &running, &c.VPNKey, &vpn, &health); err != nil {
 			return nil, err
 		}
 		c.Created = time.UnixMilli(created).UTC()
@@ -237,6 +256,10 @@ func (s *Store) Clients(ctx context.Context) ([]Client, error) {
 		}
 		if c.Running == nil {
 			c.Running = map[string]string{}
+		}
+		_ = json.Unmarshal([]byte(health), &c.Health)
+		if c.Health == nil {
+			c.Health = map[string]RoleHealth{}
 		}
 		out = append(out, c)
 	}

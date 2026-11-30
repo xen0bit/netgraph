@@ -201,8 +201,10 @@ func TestEdgeLab(t *testing.T) {
 		}
 	}
 
-	// netgraph-clients, through the same listeners.
+	// netgraph-clients, through the same listeners, on the edge started
+	// again. It finds its WAN afresh, and Docker may have named its
+	// interfaces in another order: its listeners are told the WAN it has.
 	compose(t, "up", "-d", "--no-deps", "edge")
-	confirmedClean(t)
+	reconfigure(t)
 	managedClients(t)
 }

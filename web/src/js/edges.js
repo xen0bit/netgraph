@@ -43,7 +43,7 @@ export function edgesHTML(edges, admin) {
         <button type="button" data-edge-delete="${esc(e.name)}">Forget</button>` : ""}</td>
     </tr>`;
   }).join("");
-  return `<p class="muted note">Edges run the VPN listeners this server signs for them (<a href="https://github.com/xen0bit/netgraph/blob/main/docs/edge.md" target="_blank" rel="noopener">docs/edge.md</a>). Each confirms what it runs; one that can't reach the server after a change puts the previous configuration back by itself.</p>
+  return `<p class="muted note">Edges run the VPN listeners this server signs for them (<a href="https://github.com/xen0bit/netgraph/blob/main/docs/edge.md" target="_blank" rel="noopener">docs/edge.md</a>). Each confirms what it runs; one that can't reach the server after a change puts the previous configuration back by itself. A new edge is easiest as a client with the edge role, under Fleet → Clients: it's onboarded with one link and updated with the server.</p>
     ${edges.length ? `<table class="mini edges"><thead><tr><th>Edge</th><th>State</th><th>Enrolled</th><th>Given</th><th>Confirmed</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
       : `<p>No edges yet.</p>`}
     ${admin ? `<form class="edge-enroll" data-edge-enroll-form>

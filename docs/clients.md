@@ -158,6 +158,24 @@ A new release replaces the old one role by role. If it exits within a minute,
 the client puts the previous release back and doesn't try that one again
 until it restarts. A role that stops later is restarted.
 
+## Watching them
+
+Each report says how every role is doing:
+- the release it runs;
+- when it last started;
+- how many times it has restarted;
+- why it last stopped, in its own last line on stderr (bounded, and kept as text).
+
+Fleet → Clients shows this in each client's panel. A client that keeps
+restarting a role shows as *Restarting*, and one with no report in fifteen
+minutes (three polls) shows as *Quiet*.
+
+With notification channels (`serve -notify-file`), the server says each of
+these once, when it starts and when it ends: a client gone quiet and back, and
+a role that keeps stopping (three restarts, the last within ten minutes) and
+then settles. A role's words reach a channel only made inert: no markup, no
+mentions.
+
 ## The client updates itself
 
 `netgraph-client` follows the server too. When the release the server offers

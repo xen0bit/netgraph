@@ -425,3 +425,7 @@ func safeText(s string) string {
 	}
 	return b.String()
 }
+
+// SafeText is safeText for other packages' text from the network, such as a
+// role's last words in a client's report.
+func SafeText(s string) string { return safeText(s) }

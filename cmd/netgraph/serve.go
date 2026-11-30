@@ -439,6 +439,7 @@ func runServe(args []string) error {
 	if notifier != nil {
 		notifier.SetSince(st.FirstSensorSeen)
 		go notifier.Run(ctx)
+		go (&api.ClientWatch{Store: st, Notify: notifier.NotifyReport}).Run(ctx, time.Minute)
 		log.Info("new-device alerts on", "learn", learnD)
 		if *alertAnomalies != "" {
 			log.Info("anomaly alerts on", "minimum", *alertAnomalies)

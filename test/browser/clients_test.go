@@ -74,7 +74,10 @@ func TestClientsTab(t *testing.T) {
 	s.run(chromedp.Evaluate(`(async () => { const m = await import("/js/clients.js"); const bad = "<img src=x onerror=window.pwned=1>";
 		const box = document.createElement("div");
 		box.innerHTML = m.clientsHTML([{name: bad, roles: [bad], os: bad, arch: bad, version: bad, allowed: [bad], running: {[bad]: bad}, last_seen: new Date().toISOString(), vpn: {edge: bad, listener: bad, address: bad}}], {enabled: true, offer: bad, server: bad}, true)
-			+ m.clientDetail({name: bad, roles: ["vpn"], vpn_key: bad, allowed: [], running: {}}, {offer: bad}, [{name: bad}], true);
+			+ m.clientDetail({name: bad, roles: ["vpn"], vpn_key: bad, allowed: [], running: {}}, {offer: bad}, [{name: bad}], true)
+			+ m.clientDetail({name: bad, roles: ["vpn"], vpn_key: bad, allowed: [], running: {}, last_seen: new Date().toISOString(),
+				vpn: {edge: bad, listener: bad, protocol: bad, endpoint: bad},
+				health: {[bad]: {version: bad, since: new Date().toISOString(), restarts: 5, last_exit: bad, last_exit_at: new Date().toISOString()}}}, {offer: bad}, [], true);
 		return !!box.querySelector("img"); })()`, &injected, awaitPromise))
 	if injected {
 		t.Error("a client's own words became markup")
