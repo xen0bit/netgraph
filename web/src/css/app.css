@@ -123,6 +123,11 @@ main { position: relative; overflow: hidden; display: flex; min-height: 0; }
 .map-menu { position: fixed; z-index: 20; min-width: 200px; padding: 4px; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); }
 .map-menu button { border: 0; background: none; padding: 6px 10px; text-align: left; border-radius: 5px; color: var(--fg); }
 .map-menu button:hover, .map-menu button:focus { background: var(--sel); outline: none; }
+.map-menu button[disabled] { color: var(--fg-2); cursor: default; }
+.map-menu button[disabled]:hover { background: none; }
+td .cell-act { visibility: hidden; margin-left: 4px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg-2); font-size: 11px; line-height: 16px; }
+tr:hover .cell-act, tr:focus-within .cell-act, .cell-act:focus { visibility: visible; }
+.loading { padding: 12px 0; }
 .map-selection { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow); }
 .diff-added { color: #16a34a; font-weight: 600; }
 .diff-removed { color: #dc2626; font-weight: 600; }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"net/netip"
 	"slices"
 	"sort"
@@ -263,13 +264,19 @@ type flowCols struct {
 	names   []string // a connection's names
 	port    string   // the server's port
 	asn, cc string   // the remote end's network and country
+	// rollup is set for traffic_hourly and traffic_minute, which keep no
+	// sensor, fingerprint, session or client port: a term on those finds its
+	// rows through their connection, while raw retention keeps it. An hourly
+	// row names its connection; a minute's row only its ends.
+	rollup, minute bool
 }
 
 var (
 	// An inbound connection's server is the device: its port is the
 	// device's own.
 	rawCols    = flowCols{names: []string{"sni", "http_host", "qname"}, port: serverPort(""), asn: "remote_asn", cc: "remote_cc"}
-	hourlyCols = flowCols{names: []string{"name"}, port: "remote_port", asn: "remote_asn", cc: "remote_cc"}
+	hourlyCols = flowCols{names: []string{"name"}, port: "remote_port", asn: "remote_asn", cc: "remote_cc", rollup: true}
+	minuteCols = flowCols{names: hourlyCols.names, port: hourlyCols.port, asn: hourlyCols.asn, cc: hourlyCols.cc, rollup: true, minute: true}
 	// Interval records keep no network: their connection has it.
 	recordCols = flowCols{names: rawCols.names, port: rawCols.port,
 		asn: "(SELECT n.remote_asn FROM connections n WHERE n.flow_key = flows.flow_key)",
@@ -342,9 +349,102 @@ func (s *Store) flowWhere(ctx context.Context, f model.Filter, w *where, cols fl
 	if f.Country != "" {
 		w.add(cols.cc+" = ?", f.Country)
 	}
+	// Terms only a connection records. Raw flows and connections both carry
+	// these columns; an hourly row is found through its connection.
+	conn := func(cond string, args ...any) {
+		switch {
+		case cols.minute:
+			from, to := int64(0), int64(math.MaxInt64)
+			if !f.From.IsZero() {
+				from, to = f.From.UnixMilli(), f.To.UnixMilli()
+			}
+			cond = "(client_device, client_ip, remote_ip, remote_port) IN (SELECT client_device, client_ip, remote_ip, " + serverPort("") +
+				" FROM connections WHERE " + cond + " AND last_seen >= ? AND first_seen < ?)"
+			args = append(args, from, to)
+		case cols.rollup:
+			cond = "flow_key IN (SELECT flow_key FROM connections WHERE " + cond + ")"
+		}
+		w.add(cond, args...)
+	}
+	if f.Sensor != "" {
+		conn("sensor_id IN (SELECT id FROM sensors WHERE name = ?)", f.Sensor)
+	}
+	if f.JA4 != "" {
+		conn("ja4 = ?", f.JA4)
+	}
+	if f.Session != 0 {
+		conn("vpn_session = ?", f.Session)
+	}
+	if f.User != "" {
+		c, a := textCond("user", f.User)
+		conn("vpn_session IN (SELECT id FROM vpn_sessions WHERE "+c+")", a)
+	}
+	if f.Process != "" {
+		if err := s.processWhere(ctx, f, w, cols); err != nil {
+			return err
+		}
+	}
+	if f.Not != nil {
+		// Any one of its terms leaves a row out. A term on a NULL column
+		// (a remote end with no known network) doesn't match it.
+		n := *f.Not
+		n.Not, n.Multicast, n.From, n.To = nil, true, f.From, f.To
+		nw := &where{}
+		if err := s.flowWhere(ctx, n, nw, cols); err != nil {
+			return err
+		}
+		if len(nw.conds) > 0 {
+			w.add("NOT coalesce(("+strings.Join(nw.conds, ") OR (")+"), 0)", nw.args...)
+		}
+	}
 	if !f.Multicast {
 		w.add("multicast = 0")
 	}
+	return nil
+}
+
+// textCond matches a column exactly, case aside, or as a glob if the
+// pattern has one: a user named "al" isn't "alice".
+func textCond(col, p string) (string, any) {
+	p = strings.ToLower(strings.TrimSpace(p))
+	if strings.ContainsAny(p, "*?[") {
+		return "lower(" + col + ") GLOB ?", p
+	}
+	return "lower(" + col + ") = ?", p
+}
+
+// processWhere matches the connections a host agent attributed to one
+// program on one device: those with a socket the agent reported for it, with
+// the same protocol and both ends, in the window (as setProcesses names them).
+// It's a lookup per row on the agent's index of both ends, not a list: a busy
+// server's program has a million sockets in a day. A rollup row has no client
+// port, so its port is matched either way: the remote end's going out, the
+// device's own coming in.
+func (s *Store) processWhere(ctx context.Context, f model.Filter, w *where, cols flowCols) error {
+	dev, name, _ := strings.Cut(f.Process, "/")
+	ids, err := s.deviceIDs(ctx, strings.TrimPrefix(dev, "device:"))
+	if err != nil {
+		return err
+	}
+	from, to := int64(0), int64(math.MaxInt64-agentSlack)
+	if !f.From.IsZero() {
+		from = f.From.UnixMilli()
+	}
+	if !f.To.IsZero() {
+		to = f.To.UnixMilli()
+	}
+	// The sockets' columns are renamed, so that remote_ip and the rest name
+	// the outer row's whatever the table is called in its query.
+	ports := "s_rport = remote_port AND s_lport = client_port"
+	if cols.rollup {
+		ports = "(s_rport = remote_port OR s_lport = remote_port)"
+	}
+	// One condition, so that leaving the program out leaves out only it.
+	w.add(`(client_device IN (`+idList(ids)+`) AND EXISTS (SELECT 1 FROM (SELECT remote_ip AS s_rip, remote_port AS s_rport,
+		local_port AS s_lport, local_ip AS s_lip, app AS s_app, proto AS s_proto, first_seen AS s_first, last_seen AS s_last
+		FROM agent_connections) WHERE s_rip = remote_ip AND `+ports+` AND s_lip = client_ip AND s_app = ?
+		AND s_proto GLOB (CASE proto WHEN 6 THEN 'tcp*' WHEN 17 THEN 'udp*' ELSE '-' END)
+		AND s_last >= ? AND s_first < ?))`, name, from-agentSlack, to+agentSlack)
 	return nil
 }
 
@@ -836,6 +936,19 @@ func (s *Store) dnsWhere(ctx context.Context, f model.Filter, from, to int64) (*
 		c2, a2 := ipCond("data", f.IP)
 		w.add("("+c1+" OR id IN (SELECT dns_id FROM dns_answers WHERE "+c2+" AND ts >= ? AND ts < ?))", a1, a2, from, to)
 	}
+	if f.Sensor != "" {
+		w.add("sensor_id IN (SELECT id FROM sensors WHERE name = ?)", f.Sensor)
+	}
+	// A lookup leaves only by the terms a lookup has: its device, name, address and sensor.
+	if n := f.Not; n != nil && (n.Device != "" || n.Domain != "" || n.IP != "" || n.Sensor != "") {
+		nf := model.Filter{Device: n.Device, Domain: n.Domain, IP: n.IP, Sensor: n.Sensor}
+		nw, err := s.dnsWhere(ctx, nf, from, to)
+		if err != nil {
+			return nil, err
+		}
+		nw.conds, nw.args = nw.conds[1:], nw.args[2:] // the window is already there
+		w.add("NOT coalesce(("+strings.Join(nw.conds, ") OR (")+"), 0)", nw.args...)
+	}
 	return w, nil
 }
 
@@ -1067,7 +1180,7 @@ func (s *Store) Devices(ctx context.Context, f model.Filter) ([]model.Device, er
 	// narrow filters describe connections, so only a device with a matching
 	// connection qualifies. Domain and address filters may also match a
 	// lookup or one of the device's own addresses.
-	narrow := f.Port != 0 || f.Proto != "" || f.App != "" || f.Dir != "" || f.ASN != 0 || f.Country != ""
+	narrow := f.Narrow()
 	var keep map[int64]bool
 	switch {
 	case narrow:
@@ -1425,7 +1538,7 @@ const minuteTierSpan = 6 * time.Hour
 func (s *Store) timeseriesMinutes(ctx context.Context, f model.Filter, ts *model.Timeseries, from, to int64, idx func(int64) int) (*model.Timeseries, error) {
 	w := &where{}
 	w.add("bucket < ? AND bucket >= ?", to, from-from%minuteMS)
-	if err := s.flowWhere(ctx, f, w, hourlyCols); err != nil {
+	if err := s.flowWhere(ctx, f, w, minuteCols); err != nil {
 		return nil, err
 	}
 	rows, err := s.r.QueryContext(ctx, `SELECT bucket, client_device, sum(flows), sum(bytes_out), sum(bytes_in) FROM traffic_minute WHERE `+w.sql()+` GROUP BY bucket, client_device`, w.args...)
@@ -2044,7 +2157,7 @@ func (s *Store) Summary(ctx context.Context, f model.Filter) (*model.Summary, er
 // one with a fact in it (an address it held, a name it announced); with a
 // filter it is simplest, and still exact, to ask Devices.
 func (s *Store) countDevices(ctx context.Context, f model.Filter, from, to int64, exact bool) (int, error) {
-	narrow := f.Port != 0 || f.Proto != "" || f.App != "" || f.Dir != "" || f.ASN != 0 || f.Country != ""
+	narrow := f.Narrow()
 	if narrow || f.Device != "" || f.IP != "" || f.Domain != "" || f.DomainExact != "" || f.DomainSuffix != "" {
 		df := f
 		df.Limit, df.Offset = 100000, 0

@@ -20,6 +20,11 @@ are unix milliseconds.
 | `port`, `proto`, `app` | the server's port (the service, whichever end is the device), `tcp`/`udp`/number, application |
 | `dir` | `out` (a device here connected out), `in` (opened from outside to a device here), `local` or `external` |
 | `asn`, `cc` | the remote end's network (`13335` or `AS13335`) and country (`DE`), from the server's [ASN table](deployment.md#networks-and-countries) |
+| `process` | a program a host agent named, as `device:MAC/name` |
+| `user`, `session` | a VPN user an edge proved (exact, or a glob), or one session's id |
+| `sensor` | the sensor or edge that recorded it |
+| `ja4` | the client's TLS fingerprint |
+| `not_<term>` | leaves out what that term matches, for any term above but `from`, `to` and `multicast`: `not_domain=*.apple.com` |
 | `multicast` | `1` to include multicast and broadcast |
 | `limit` | maximum rows |
 | `offset` | rows to skip, for paging (`limit` + `offset`) |

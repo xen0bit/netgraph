@@ -31,6 +31,23 @@ Filters narrow any query:
 | `-dir` | `out` (devices connecting out), `in` (connections from outside to a server here), `local`, `external` |
 | `-asn`, `-cc` | the remote end's network (`13335` or `AS13335`) and country (`DE`); needs the server's [ASN table](deployment.md#networks-and-countries) |
 | `-multicast` | include multicast and broadcast traffic (hidden by default) |
+| `-filter` | the filter box's text, as below: everything above, and the terms only it has |
+
+The filter box (the web UI, the TUI's `/`, and `-filter`) reads `key:value`
+terms. A bare word is a name, and an address or MAC typed bare is one. `-` in
+front of a term leaves out what it matches: `device:laptop -domain:*.apple.com`.
+
+| Term | Matches |
+|---|---|
+| `device:`, `ip:`, `domain:`, `port:`, `proto:`, `app:`, `dir:`, `asn:`, `cc:` | as the flags above |
+| `type:`, `owner:`, `group:` | devices by what's known of them: `type:printer`, `owner:alice`, `group:iot` |
+| `process:` | a program a [host agent](agent.md) named, as `device:MAC/name`: the connections whose sockets its agent reported for that program |
+| `user:`, `session:` | the connections attributed to a VPN user (exact, or a glob) or to one session, from what an [edge](edge.md) reported |
+| `sensor:` | what one sensor or edge recorded |
+| `ja4:` | connections whose TLS client sent that fingerprint |
+
+`process:`, `user:`, `session:`, `sensor:` and `ja4:` need raw connections:
+past raw retention, they match nothing.
 | `-limit`, `-offset` | page a result: at most `limit` rows, skipping `offset` |
 
 ## The CLI
@@ -219,7 +236,7 @@ alice-iphone  (Apple · 192.168.1.23)
 | `t` | cycle 15m, 1h, 6h, 24h, 7d ending now |
 | `n` | end the window now |
 | `l` | live: follow now, refreshing every 5 s |
-| `/` | filter: `device:alice-* domain:*.example.com ip:10.0.0.0/8 port:443 dir:in proto:udp app:quic` (a bare word is a domain) |
+| `/` | filter: `device:alice-* domain:*.example.com ip:10.0.0.0/8 port:443 dir:in proto:udp app:quic -app:dns` (a bare word is a domain, `-` leaves a term out; [all terms](#choosing-a-window)) |
 | `x` | clear the filter |
 | `enter` | details of the selected row: facts, connections, lookups, timeline |
 | Graph: `c` `d` `w` `i` | collapse, lookups, sites, identity |

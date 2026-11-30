@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xen0bit/netgraph/internal/model"
 	"github.com/xen0bit/netgraph/internal/testutil"
 	"github.com/xen0bit/netgraph/internal/wire"
 )
@@ -127,6 +128,33 @@ func TestEdgeFlowsBelongToTheSessionThatHeldTheirAddress(t *testing.T) {
 	}
 	if b := sessions[0]; b.User != "bob" || b.End != nil {
 		t.Errorf("bob's session = %+v, want still open", b)
+	}
+
+	// The filter finds a user's or a session's connections, and leaves them out.
+	ports := func(f model.Filter) map[int]bool {
+		t.Helper()
+		f.From, f.To = at.Add(-time.Hour), at.Add(time.Hour)
+		fl, err := st.Flows(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[int]bool{}
+		for _, x := range fl {
+			out[x.RemotePort] = true
+		}
+		return out
+	}
+	if p := ports(model.Filter{User: "Alice"}); len(p) != 1 || !p[1002] {
+		t.Errorf("user:alice = %v", p)
+	}
+	if p := ports(model.Filter{User: "al"}); len(p) != 0 {
+		t.Errorf("user:al matched alice: %v", p)
+	}
+	if p := ports(model.Filter{Session: bob}); len(p) != 1 || !p[1004] {
+		t.Errorf("session:bob = %v", p)
+	}
+	if p := ports(model.Filter{Not: &model.Filter{User: "*"}}); p[1002] || p[1004] || !p[1001] {
+		t.Errorf("-user:* = %v", p)
 	}
 }
 

@@ -1,0 +1,17 @@
+[
+  {"text": "device:alice-* ip:10.0.0.0/8 port:443 proto:udp app:quic *.example.com",
+   "params": {"device": "alice-*", "ip": "10.0.0.0/8", "port": "443", "proto": "udp", "app": "quic", "domain": "*.example.com"}},
+  {"text": "fd00::50", "params": {"ip": "fd00::50"}},
+  {"text": "3c:22:fb:01:02:03", "params": {"device": "3c:22:fb:01:02:03"}},
+  {"text": "asn:13335 cc:DE", "params": {"asn": "13335", "cc": "DE"}},
+  {"text": "type:printer", "params": {"device": "type:printer"}},
+  {"text": "owner:alice", "params": {"device": "owner:alice"}},
+  {"text": "process:device:aa:bb:cc:00:00:01/curl", "params": {"process": "device:aa:bb:cc:00:00:01/curl"}},
+  {"text": "user:alice session:12", "params": {"user": "alice", "session": "12"}},
+  {"text": "sensor:router ja4:t13d1516h2_8daaf6152771_e5627efa2ab1", "params": {"sensor": "router", "ja4": "t13d1516h2_8daaf6152771_e5627efa2ab1"}},
+  {"text": "device:laptop -domain:*.apple.com -port:443", "params": {"device": "laptop", "not_domain": "*.apple.com", "not_port": "443"}},
+  {"text": "-device:3c:22:fb:01:02:03 dir:in", "params": {"not_device": "3c:22:fb:01:02:03", "dir": "in"}},
+  {"text": "-process:device:aa:bb:cc:00:00:01/curl", "params": {"not_process": "device:aa:bb:cc:00:00:01/curl"}},
+  {"text": "-example.com", "params": {"not_domain": "example.com"}},
+  {"text": "host:example.org dev:tv", "params": {"domain": "example.org", "device": "tv"}}
+]
