@@ -52,7 +52,8 @@ func fileFrom(t *testing.T, svc, path string) string {
 // users from the server.
 type labListener struct {
 	edgeconf.Listener
-	UsersFrom []string `json:"users_from,omitempty"`
+	UsersFrom      []string `json:"users_from,omitempty"`
+	ManagedClients bool     `json:"managed_clients,omitempty"`
 }
 
 // labListeners is the edge's whole configuration, as a person would write
@@ -62,12 +63,17 @@ func labListeners(t *testing.T, wan string) []labListener {
 	cert, key := fileFrom(t, "anyconnect-client", "/pki/server.crt"), fileFrom(t, "anyconnect-client", "/pki/server.key")
 	tls := func() map[string]string { return map[string]string{"cert": cert, "key": key} }
 	nat := func(l edgeconf.Listener) labListener { l.SetupNAT, l.WAN = true, wan; return labListener{Listener: l} }
+	// Every listener whose protocol can tell machines apart takes managed
+	// netgraph-clients too (managedClients), alongside its own users.
+	managed := func(l labListener) labListener { l.ManagedClients = true; return l }
 	ssl := nat(edgeconf.Listener{Name: "ssl", Protocol: "anyconnect", Options: map[string]string{
 		"port": "8443", "pool": "10.12.12.0/24", "tun": "ac-ssl"}, Files: tls(),
 		// remote may reach their iperf3 server and ping, and nothing else.
 		Access: &edgeconf.Access{Default: "deny", Rules: []edgeconf.AccessRule{
-			{Action: "allow", Users: []string{"group:remote"}, To: []string{"10.78.0.30/32"}, Ports: []string{"tcp/5203", "icmp"}}}}})
+			{Action: "allow", Users: []string{"group:remote"}, To: []string{"10.78.0.30/32"}, Ports: []string{"tcp/5203", "icmp"}},
+			{Action: "allow", Users: []string{"m-ssl@client"}, To: []string{"10.78.0.30/32"}, Ports: []string{"icmp"}}}}})
 	ssl.UsersFrom = []string{"group:remote"}
+	ssl.ManagedClients = true
 	return []labListener{
 		ssl,
 		nat(edgeconf.Listener{Name: "office", Protocol: "wireguard", Options: map[string]string{
@@ -76,23 +82,23 @@ func labListeners(t *testing.T, wan string) []labListener {
 			"psk": "edge-lab-psk", "id": "vpn.example.com", "public": "198.18.1.10", "pool": "10.11.11.0/24",
 			"tun": "ike-remote", "dpd-delay": "3", "dpd-timeout": "6"},
 			Files: map[string]string{"eap-users": "alice:wonderland\n"}}),
-		nat(edgeconf.Listener{Name: "gp", Protocol: "gp", Options: map[string]string{
+		managed(nat(edgeconf.Listener{Name: "gp", Protocol: "gp", Options: map[string]string{
 			"user": "dave", "pass": "opensesame", "port": "443", "esp-port": "4501", "public": "198.18.1.10",
-			"pool": "10.13.13.0/24", "tun": "gp-gp"}, Files: tls()}),
-		nat(edgeconf.Listener{Name: "forti", Protocol: "fortinet", Options: map[string]string{
+			"pool": "10.13.13.0/24", "tun": "gp-gp"}, Files: tls()})),
+		managed(nat(edgeconf.Listener{Name: "forti", Protocol: "fortinet", Options: map[string]string{
 			"user": "erin", "pass": "swordfish", "port": "10443", "no-dtls": "true", "pool": "10.14.14.0/24", "tun": "ft-forti"},
-			Files: tls()}),
-		nat(edgeconf.Listener{Name: "ovpn", Protocol: "openvpn", Options: map[string]string{
+			Files: tls()})),
+		managed(nat(edgeconf.Listener{Name: "ovpn", Protocol: "openvpn", Options: map[string]string{
 			"port": "1194", "pool": "10.15.15.0/24", "tun": "ov-ovpn"},
 			Files: map[string]string{
 				"ca":   fileFrom(t, "openvpn-client", "/pki/ovpn-ca.crt"),
 				"cert": fileFrom(t, "openvpn-client", "/pki/ovpn-server.crt"),
-				"key":  fileFrom(t, "openvpn-client", "/pki/ovpn-server.key")}}),
-		nat(edgeconf.Listener{Name: "sstp", Protocol: "sstp", Options: map[string]string{
-			"user": "grace", "password": "hopper", "port": "4443", "pool": "10.16.16.0/24", "tun": "st-sstp"}, Files: tls()}),
-		nat(edgeconf.Listener{Name: "pulse", Protocol: "pulse", Options: map[string]string{
+				"key":  fileFrom(t, "openvpn-client", "/pki/ovpn-server.key")}})),
+		managed(nat(edgeconf.Listener{Name: "sstp", Protocol: "sstp", Options: map[string]string{
+			"user": "grace", "password": "hopper", "port": "4443", "pool": "10.16.16.0/24", "tun": "st-sstp"}, Files: tls()})),
+		managed(nat(edgeconf.Listener{Name: "pulse", Protocol: "pulse", Options: map[string]string{
 			"user": "heidi", "pass": "trustno1", "port": "9443", "no-esp": "true", "public": "198.18.1.10",
-			"pool": "10.17.17.0/24", "tun": "pl-pulse"}, Files: tls()}),
+			"pool": "10.17.17.0/24", "tun": "pl-pulse"}, Files: tls()})),
 	}
 }
 

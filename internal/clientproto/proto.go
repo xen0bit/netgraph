@@ -13,6 +13,14 @@ type Report struct {
 	Allowed []string          `json:"allowed"`           // the roles the machine allows (-roles)
 	Running map[string]string `json:"running,omitempty"` // role -> the version it runs
 	VPNKey  string            `json:"vpn_key,omitempty"` // its WireGuard public key, for the vpn role
+	// VPNCSR is a PEM certificate request for the key the vpn role holds,
+	// for protocols that authenticate it with a certificate the server
+	// signs. The key never leaves the client.
+	VPNCSR string `json:"vpn_csr,omitempty"`
+	// VPNSecretSum is the SHA-256 (hex) of the secret the vpn role holds for
+	// a protocol that authenticates with one, so the server knows whether to
+	// send it a new one. Never the secret.
+	VPNSecretSum string `json:"vpn_secret_sum,omitempty"`
 }
 
 // Manifest is the server's answer: the roles it asks the client to run, and
@@ -30,8 +38,12 @@ type Manifest struct {
 	PollS     int      `json:"poll_s"`             // seconds until it should ask again
 }
 
-// VPN is what the vpn role connects with: a WireGuard peer the server made
-// for the client's own public key. The private key never leaves the client.
+// VPN is what the vpn role connects with. For WireGuard (Protocol "" or
+// "wireguard"), a peer the server made for the client's own public key, whose
+// private key never leaves the client. For another protocol, veepin's connect
+// options for it: the server's address and settings, what verifies the
+// server, and the client's own credential, a certificate the server signed
+// for the client's key or a secret the server made for it.
 type VPN struct {
 	Edge       string   `json:"edge"`
 	Listener   string   `json:"listener"`
@@ -41,7 +53,23 @@ type VPN struct {
 	Routes     []string `json:"routes,omitempty"`
 	DNS        []string `json:"dns,omitempty"`
 	PresharedB string   `json:"preshared_key,omitempty"`
+
+	Protocol string            `json:"protocol,omitempty"`
+	Options  map[string]string `json:"options,omitempty"` // veepin connect options: no paths
+	Files    map[string]string `json:"files,omitempty"`   // option -> the file's content, which the client writes and names
+	// Secret is sent only when the client doesn't hold it (VPNSecretSum), to
+	// put in option SecretOption.
+	Secret       string `json:"secret,omitempty"`
+	SecretOption string `json:"secret_option,omitempty"`
+	// Cert is the certificate the server signed for the client's key, for
+	// options CertOption and KeyOption.
+	Cert       string `json:"cert,omitempty"`
+	CertOption string `json:"cert_option,omitempty"`
+	KeyOption  string `json:"key_option,omitempty"`
 }
+
+// WireGuard is whether v is a WireGuard peer, connected with a wg-quick config.
+func (v *VPN) WireGuard() bool { return v.Protocol == "" || v.Protocol == "wireguard" }
 
 // Paths, under the server's URL.
 const (

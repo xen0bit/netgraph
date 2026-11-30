@@ -56,6 +56,10 @@ type supervisor struct {
 	badMu sync.Mutex
 	bad   map[string]bool // versions that didn't stay up
 	vpn   *wgIdentity
+	// vpnSum is the digest of what the running vpn role connects with;
+	// vpnProto and vpnRoutes are how it's started.
+	vpnSum, vpnProto string
+	vpnRoutes        []string
 	// edgeKey is the controller key the last manifest carried, for an edge.
 	edgeKey string
 
@@ -173,7 +177,7 @@ func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
 		rep.Running[r] = pr.version
 	}
 	if s.vpn != nil {
-		rep.VPNKey = s.vpn.public
+		rep.VPNKey, rep.VPNCSR, rep.VPNSecretSum = s.vpn.public, s.vpn.csr, clientproto.SecretSum(s.vpn.secret)
 	}
 	m, err := s.conn.manifest(ctx, s.state.Credential, rep)
 	if err != nil {
@@ -223,7 +227,19 @@ func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
 		cur := s.procs[r]
 		if cur != nil && cur.version == v {
 			if r == "vpn" {
-				s.vpnConfig(m.VPN) // the peer may have moved
+				// What it connects with may have changed: the peer moved, a
+				// new secret, a renewed certificate. Then it reconnects.
+				if sum := s.vpnConfig(m.VPN); sum != s.vpnSum {
+					s.log.Info("the VPN connection changed: reconnecting", "protocol", s.vpnProto)
+					s.stop(r)
+					s.vpnSum = sum
+					if sum != "" {
+						np := &proc{role: r, version: cur.version, archive: cur.archive, bin: cur.bin}
+						if err := s.start(ctx, np); err != nil {
+							s.log.Error("starting", "role", r, "err", err)
+						}
+					}
+				}
 			}
 			continue
 		}
@@ -237,8 +253,10 @@ func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
 			s.log.Warn("refusing an older release than runs", "role", r, "runs", cur.version, "offered", v)
 			continue
 		}
-		if r == "vpn" && !s.vpnConfig(m.VPN) {
-			continue
+		if r == "vpn" {
+			if s.vpnSum = s.vpnConfig(m.VPN); s.vpnSum == "" {
+				continue
+			}
 		}
 		a, ok := rel.For(release.Binaries[r], p)
 		if !ok {
@@ -328,7 +346,14 @@ func (s *supervisor) argv(role string) ([]string, []string, error) {
 		}
 		return append(append([]string{"run", "-controller-key", s.edgeKey, "-state-dir", dir}, common...), extra...), nil, nil
 	case "vpn":
-		return append([]string{"connect", "wireguard", "-config", s.vpn.configPath(), "-full-tunnel=false"}, extra...), nil, nil
+		if s.vpnProto == "wireguard" {
+			return append([]string{"connect", "wireguard", "-config", s.vpn.configPath(), "-full-tunnel=false"}, extra...), nil, nil
+		}
+		args := []string{"connect", clientproto.ProfileName, "-full-tunnel=false"}
+		for _, rt := range s.vpnRoutes {
+			args = append(args, "-route", rt)
+		}
+		return append(args, extra...), []string{"VEEPIN_PROFILE_DIR=" + filepath.Join(s.vpn.profileDir(), "profiles")}, nil
 	}
 	return nil, nil, fmt.Errorf("no role %q", role)
 }

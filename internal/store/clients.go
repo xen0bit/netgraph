@@ -45,6 +45,7 @@ type Client struct {
 type ClientVPN struct {
 	Edge      string   `json:"edge"`
 	Listener  string   `json:"listener"`
+	Protocol  string   `json:"protocol,omitempty"` // "" for a WireGuard peer, as before there were others
 	Endpoint  string   `json:"endpoint"`
 	ServerKey string   `json:"server_key"`
 	PeerID    int64    `json:"peer_id"`
@@ -189,6 +190,9 @@ func (s *Store) DeleteClient(ctx context.Context, name string) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sensor_config WHERE name = ?`, name); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM client_vpn_creds WHERE client = ?`, name); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE agents SET forgotten = ? WHERE name = ? AND forgotten = 0`, now, name)
