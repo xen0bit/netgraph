@@ -2,7 +2,7 @@
 // drawn here, on a canvas (map/map.js).
 import { LivingMap } from "./map/map.js";
 import { reelFrame, reelDiff } from "./reel.js";
-import { esc, units, parseSpan, fmtSpan, bytes, pad2, clock, stamp, ago, badge } from "./util.js";
+import { esc, units, parseSpan, fmtSpan, bytes, pad2, clock, stamp, ago, badge, distinct } from "./util.js";
 import { homeHTML, installBlock } from "./home.js";
 import { parseWhen, fuzzy } from "./palette.js";
 import { tokens, lastToken, localSuggestions, searched, dirs } from "./filters.js";
@@ -12,7 +12,7 @@ import { findingsHTML, findingDetail } from "./findings.js";
 import { airspaceHTML } from "./airspace.js";
 import { emptyPolicy, asDraft, loadDraft, saveDraft, addEdge, policyHTML, impactHTML, readRule } from "./policy.js";
 import { manageHTML } from "./manage.js";
-import { sensorStatus, sensorDetail, fleetSettingsHTML, readSettings } from "./fleet.js";
+import { sensorStatus, sensorDetail, agentDetail, fleetSettingsHTML, readSettings } from "./fleet.js";
 import { typeBadge, typeWhy, profileForm, presenceHTML, linksHTML, qualityHTML } from "./devices.js";
 import { Pulse } from "./pulse.js";
 import { processesSpec, programDetail } from "./processes.js";
@@ -70,13 +70,14 @@ const state = {
 const areas = {
   home: { tabs: [["home", "Home"]] },
   map: { tabs: [["graph", "Map"]] },
-  devices: { tabs: [["devices", "Devices"], ["presence", "Presence"], ["links", "To confirm"], ["passport", "Passport"]] },
-  processes: { tabs: [["processes", "Programs"]] },
-  vpn: { tabs: [["sessions", "Sessions"]] },
+  devices: { tabs: [["devices", "Devices"], ["processes", "Programs"], ["presence", "Presence"], ["links", "To confirm"], ["passport", "Passport"]] },
+  vpn: { tabs: [["sessions", "Sessions"], ["vpnusers", "Users"]] },
   activity: { tabs: [["flows", "Connections"], ["destinations", "Destinations"], ["dns", "DNS"], ["facts", "Facts"], ["pulse", "Pulse"], ["quality", "Internet"]] },
-  findings: { tabs: [["findings", "Inbox"], ["anomalies", "This window"], ["incidents", "Incidents"], ["insights", "Insights"], ["policy", "Policy"], ["manage", "Manage"]], tools: `<button id="whatif-open" type="button" title="Test a proposed policy against observed traffic">What-if</button>` },
+  findings: { tabs: [["findings", "Inbox"], ["anomalies", "This window"], ["incidents", "Incidents"], ["insights", "Insights"]] },
+  rules: { tabs: [["policy", "Policy"], ["manage", "Blocklists and profiles"]], tools: `<button id="whatif-open" type="button" title="Test a proposed policy against observed traffic">What-if</button>` },
   wifi: { tabs: [["wifi", "Networks"], ["airspace", "Airspace"]] },
-  settings: { tabs: [["settings", "General"], ["sensors", "Sensors"], ["edges", "Edges"]] },
+  fleet: { tabs: [["sensors", "Sensors"], ["agents", "Agents"], ["edges", "Edges"]] },
+  settings: { tabs: [["settings", "General"]] },
 };
 const areaOf = (t) => Object.keys(areas).find((a) => areas[a].tabs.some(([id]) => id === t));
 const tabLabel = (t) => areas[areaOf(t)]?.tabs.find(([id]) => id === t)?.[1] || t;
@@ -92,7 +93,7 @@ function updateTitle() {
 }
 // some lists the first n items, and how many more there are.
 const some = (list, n) => list.length <= n ? list.join(", ") : `${list.slice(0, n).join(", ")} and ${list.length - n} more`;
-const plainTabs = new Set(["home", "settings", "sensors", "incidents", "pulse", "passport", "links", "findings"]);
+const plainTabs = new Set(["home", "settings", "sensors", "agents", "edges", "vpnusers", "incidents", "pulse", "passport", "links", "findings"]);
 
 function loadHash() {
   const raw = location.hash.slice(1);
@@ -112,7 +113,9 @@ function loadHash() {
   // A bare address lands on Home. A link with a window and no view is from
   // when the map was the only landing page, and from saveHash, which leaves the
   // map out.
-  state.tab = areaOf(p.get("tab")) ? p.get("tab") : raw ? "graph" : "home";
+  // A view's name, or an area's (tab=activity), which opens its first view.
+  const tab = p.get("tab") || "";
+  state.tab = areaOf(tab) ? tab : Object.hasOwn(areas, tab) ? areas[tab].tabs[0][0] : raw ? "graph" : "home";
   for (const k of ["collapse", "dns", "sites", "anomalies", "networks", "processes", "identity"]) if (p.has(k)) state.gopts[k] = p.get(k) === "1";
   const top = num("top");
   if (top === -1 || (top && top >= 1)) state.gopts.top = Math.min(top, 1000);
@@ -642,8 +645,39 @@ function openSensor(s) {
   ++entityReq;
   state.open = `sensor:${s.name}`;
   $("#panel-body").innerHTML = sensorDetail(s);
-  $("#panel-body").onclick = (e) => { if (e.target.closest("[data-fleet-all]")) openFleetSettings(); };
+  $("#panel-body").onclick = (e) => {
+    if (e.target.closest("[data-fleet-all]")) openFleetSettings();
+    const f = e.target.closest("[data-fleet-forget]");
+    if (f) forget("sensors", f.dataset.fleetForget, "sensor");
+  };
   sensorForm(`sensors/${encodeURIComponent(s.name)}/config`, () => refresh());
+}
+
+function openAgent(a) {
+  $("#panel").hidden = false;
+  openTitle = "";
+  updateTitle();
+  ++entityReq;
+  state.open = `agent:${a.name}`;
+  $("#panel-body").onsubmit = null;
+  $("#panel-body").innerHTML = agentDetail(a);
+  $("#panel-body").onclick = (e) => {
+    const f = e.target.closest("[data-agent-forget]");
+    if (f) forget("agents", f.dataset.agentForget, "host agent");
+    if (e.target.closest("[data-agent-programs]")) { closePanel(); selectTab("processes"); }
+  };
+}
+
+// forget takes a sensor or an agent off the fleet's lists, after asking.
+async function forget(kind, name, what) {
+  const ok = await inputDialog({ title: `Forget ${name}?`, text: `It leaves this list, and what it recorded stays. A ${what} that reports again comes back, so stop it first.`, ok: "Forget", danger: true });
+  if (!ok) return;
+  try {
+    await send("DELETE", `${kind}/${encodeURIComponent(name)}`);
+    closePanel();
+    setStatus(`Forgot ${name}.`);
+    refresh();
+  } catch (err) { setStatus(err.message, true); }
 }
 
 async function openFinding(id) {
@@ -808,15 +842,20 @@ function renderSettings() {
 
 // --- edges ---------------------------------------------------------------------
 
-// renderEdges is Settings → Edges (edges.js): the list for anyone, and for an
+// renderEdges is Fleet → Edges (edges.js): the list for anyone, and for an
 // admin, enrolling and each edge's listeners. The server refuses those to
 // anyone else whatever the page shows.
-async function renderEdges(seq) {
-  const [edges, users] = await Promise.all([track(api("edges")), track(api("vpn/users"))]);
+//
+// VPN → Users is the same machinery: the users card, whose changes re-sign the
+// edges that refer to them.
+async function renderEdges(seq, users = state.tab === "vpnusers") {
+  const rows = await track(api(users ? "vpn/users" : "edges"));
   if (seq !== refreshSeq) return;
-  const el = $("#edges-body");
-  const keepEditor = $("#edge-editor") && !$("#edge-editor").hidden ? $("#edge-editor") : null;
-  el.innerHTML = edgesHTML(edges || [], can("admin")) + `<section class="card">${usersHTML(users || [], can("admin"))}</section>`;
+  const el = $(users ? "#vpnusers-body" : "#edges-body");
+  const keepEditor = !users && $("#edge-editor") && !$("#edge-editor").hidden ? $("#edge-editor") : null;
+  el.innerHTML = users
+    ? `<section class="card">${usersHTML(rows || [], can("admin"))}<p class="muted" id="edge-said" role="status"></p></section>`
+    : edgesHTML(rows || [], can("admin"));
   if (keepEditor) $("#edge-editor").replaceWith(keepEditor);
   const resigned = (r) => (r?.resigned?.length ? ` Re-signed for ${r.resigned.join(", ")}.` : "");
   const said = (msg, bad = false) => { const s = $("#edge-said"); s.textContent = msg; s.classList.toggle("inline-error", bad); };
@@ -1029,7 +1068,7 @@ async function copyClick(e) {
   setTimeout(() => { b.textContent = "Copy"; }, 2000);
 }
 
-const tablePath = { devices: "devices", processes: "processes", sessions: "vpn/sessions", flows: "flows", destinations: "destinations", dns: "dns", facts: "facts", wifi: "wifi", sensors: "sensors", anomalies: "anomalies", incidents: "incidents" };
+const tablePath = { devices: "devices", processes: "processes", sessions: "vpn/sessions", agents: "agents", flows: "flows", destinations: "destinations", dns: "dns", facts: "facts", wifi: "wifi", sensors: "sensors", anomalies: "anomalies", incidents: "incidents" };
 
 // showRefreshError replaces stale content with the failure and a way to ask
 // again. The footer still says what happened; this says it where the data was.
@@ -1093,7 +1132,7 @@ async function renderTab(seq) {
       return;
     }
     if (t === "insights") return await renderInsights(seq);
-    if (t === "edges") return await renderEdges(seq);
+    if (t === "edges" || t === "vpnusers") return await renderEdges(seq);
     if (t === "dns") await loadDNSStatus();
     const path = tablePath[t];
     const extra = state.limits[t] ? { limit: state.limits[t] } : {};
@@ -1116,7 +1155,7 @@ async function renderTab(seq) {
     renderTable(t);
   } catch (e) {
     if (seq !== refreshSeq) return;
-    const bodies = { edges: "#edges-body", insights: "#insights-body", quality: "#quality-body", presence: "#presence-body", airspace: "#airspace-body", links: "#links-body", findings: "#findings-body", passport: "#passport-body", home: "#home-body", policy: "#policy-body", manage: "#manage-body" };
+    const bodies = { edges: "#edges-body", vpnusers: "#vpnusers-body", insights: "#insights-body", quality: "#quality-body", presence: "#presence-body", airspace: "#airspace-body", links: "#links-body", findings: "#findings-body", passport: "#passport-body", home: "#home-body", policy: "#policy-body", manage: "#manage-body" };
     showRefreshError(bodies[t] ? $(bodies[t]) : tableErrorBox(t), e);
   }
 }
@@ -1352,7 +1391,7 @@ const tables = {
   incidents: {
     cols: ["Opened", "Status", "Severity", "Kind", "Title", "Entities"],
     num: [],
-    row: (i) => [stamp(i.opened), badge(i.status), badge(i.severity), esc(i.kind), esc(i.title), esc((i.entities || []).join(", "))],
+    row: (i) => [stamp(i.opened), badge(i.status), badge(i.severity), esc(i.kind), esc(i.title), (i.entities || []).map((x) => `<a data-id="${esc(x)}">${esc(x)}</a>`).join(", ")],
     keys: [(i) => i.opened, (i) => i.status, (i) => i.severity, (i) => i.kind, (i) => i.title, (i) => (i.entities || []).join(" ")],
     id: (i) => `incident:${i.id}`,
   },
@@ -1369,6 +1408,16 @@ const tables = {
       (s) => s.stats?.events_queued, (s) => s.stats?.batches_sent, (s) => s.stats?.send_errors],
     id: (s) => `sensor:${s.name}`,
     open: (s) => openSensor(s),
+  },
+  agents: {
+    cols: ["Agent", "Host", "Platform", "Version", "Enforces", "Programs", "Connections", "First seen", "Last seen"],
+    num: [5, 6],
+    row: (a) => [esc(a.name), esc(a.host || ""), esc([a.os, a.arch].filter(Boolean).join("/")),
+      `${esc(a.version || "")}${a.upgrade_to ? ` <span class="badge" title="${esc(`The server is on ${a.upgrade_to}`)}">Upgrade</span>` : ""}`,
+      (a.capabilities || []).includes("enforce") ? "yes" : "no", Number(a.processes) || 0, Number(a.connections) || 0, stamp(a.first_seen), stamp(a.last_seen)],
+    keys: [(a) => a.name, (a) => a.host, (a) => a.os, (a) => a.version, (a) => (a.capabilities || []).includes("enforce"), (a) => a.processes, (a) => a.connections, (a) => a.first_seen, (a) => a.last_seen],
+    id: (a) => `agent:${a.name}`,
+    open: (a) => openAgent(a),
   },
 };
 
@@ -1487,7 +1536,7 @@ async function loadMore(t) {
 }
 
 // Tables the CSV export endpoint doesn't serve: their own CSV button does.
-const noExport = new Set(["sensors", "processes", "sessions"]);
+const noExport = new Set(["sensors", "agents", "processes", "sessions"]);
 
 function exportAll(t) {
   if (!tablePath[t] || noExport.has(t)) return;
@@ -1498,7 +1547,7 @@ function exportAll(t) {
 
 // Incidents and sensors are not answers about the window: an empty list of
 // them is not cured by moving it.
-const windowed = (t) => t !== "incidents" && t !== "sensors";
+const windowed = (t) => t !== "incidents" && t !== "sensors" && t !== "agents";
 
 function renderTable(t) {
   const spec = tables[t];
@@ -1550,6 +1599,9 @@ function renderTable(t) {
     if (b) { sortBy(t, Number(b.dataset.col)); return; }
     const act = e.target.closest("[data-dns-act]");
     if (act) { dnsQuick(act.dataset.dnsName, act.dataset.dnsAct); return; }
+    // A link in a cell opens what it names, not the row.
+    const link = e.target.closest("a[data-id]");
+    if (link) { e.preventDefault(); openEntity(link.dataset.id); return; }
     const tr = e.target.closest("tbody tr[data-i]");
     if (tr) openRow(tr);
   };
@@ -1825,6 +1877,10 @@ async function renderGraph(seq) {
   }
   if (seq !== refreshSeq) return;
   state.graph = g;
+  // Two devices with one name are told apart by the end of their MAC.
+  const devs = (g.nodes || []).filter((n) => n.kind === "device");
+  const devName = distinct(devs, (n) => n.label || n.id, (n) => n.id);
+  for (const n of devs) n.label = devName(n);
   diagram.graphSource = state.rec.on ? reel : null;
   if (state.live || reportSeq === seq) markGraph(g, lastReport);
   if (!g.nodes?.length) {
@@ -2055,7 +2111,11 @@ async function renderInsights(seq) {
     const findings = (exposure?.findings || []).map((f) => `<li>${badge(f.severity)} <b>${esc(f.kind.replaceAll("_", " "))}</b> ${esc(f.summary)}</li>`).join("");
     const sensors = (coverage?.sensors || []).map((s) => `<tr><td>${esc(s.name)}</td><td>${s.devices}</td><td>${s.only_device}</td><td>${stamp(s.last_seen)}</td></tr>`).join("");
     // With one sensor, every device was seen by only that one: nothing to say.
-    const only = (coverage?.sensors || []).length < 2 ? "" : (coverage?.devices || []).filter((d) => d.only_one).slice(0, 20).map((d) => `<li>${esc(d.label)} <span class="muted">only by ${esc(d.sensors.join(", "))}</span></li>`).join("");
+    // A source in the server (its DNS server) isn't a second vantage point.
+    const watching = (coverage?.sensors || []).filter((s) => s.version !== "source");
+    const onlyOne = (coverage?.devices || []).filter((d) => d.only_one);
+    const label = distinct(onlyOne, (d) => d.label, (d) => d.device);
+    const only = watching.length < 2 ? "" : onlyOne.slice(0, 20).map((d) => `<li>${esc(label(d))} <span class="muted">only by ${esc(d.sensors.join(", "))}</span></li>`).join("");
     const nets = (airspace?.networks || []).slice(0, 50).map((n) => `<tr><td class="mono">${esc(n.bssid)}</td><td>${esc(n.ssid)}</td><td>${esc(n.security || "unknown")}</td><td>${n.channel}</td><td>${(n.clients || []).length}</td><td>${n.rogue ? badge("rogue", "sev-high") : ""}</td></tr>`).join("");
     const pts = (weather?.points || []);
     // A forecast has no bytes of its own: it is drawn as its band's top.
@@ -2642,6 +2702,7 @@ const auditWords = {
   "POST dns/rules": "Added a DNS rule", "POST dns/block": "Blocked or allowed a name", "PUT dns/rules/{id}": "Changed a DNS rule",
   "PUT blocklists/{id}": "Changed a blocklist", "PUT devices/{mac}/label": "Renamed a device", "PUT devices/{mac}/profile": "Changed a device's type, owner or groups",
   "PUT map/pins": "Moved map nodes", "PUT policies/{id}": "Changed a policy", "PUT profiles/{id}": "Changed a profile", "PUT sensors/{name}/config": "Changed a sensor's settings",
+  "DELETE sensors/{name}": "Forgot a sensor", "DELETE agents/{name}": "Forgot a host agent", "DELETE edges/{id}": "Forgot an edge",
 };
 function auditWhat(action) {
   const k = action.replace("/api/v1/", "");
@@ -2652,7 +2713,7 @@ async function renderManage(seq) {
   // The audit is of the active policy: without one there is nothing to ask.
   const policiesP = api("policies").catch(() => []);
   const auditP = policiesP.then((ps) => ((ps || []).some((p) => p.active) ? api("policy/audit") : { findings: [] })).catch(() => ({ findings: [] }));
-  const [policies, blocklists, profiles, triggers, decisions, audit, purposes, network, agents] = await Promise.all([
+  const [policies, blocklists, profiles, triggers, decisions, audit, purposes, network] = await Promise.all([
     policiesP,
     api("blocklists").catch(() => []),
     api("profiles").catch(() => []),
@@ -2661,10 +2722,9 @@ async function renderManage(seq) {
     auditP,
     api("purposes").catch(() => []),
     api("network").catch(() => null),
-    api("agents").catch(() => []),
   ]);
   if (seq !== refreshSeq) return;
-  $("#manage-body").innerHTML = manageHTML({ policies, blocklists, profiles, triggers, decisions, audit, purposes, network, agents });
+  $("#manage-body").innerHTML = manageHTML({ policies, blocklists, profiles, triggers, decisions, audit, purposes, network });
 }
 
 function wireManage() {
@@ -3460,7 +3520,7 @@ function filterSuggest() {
 function commands() {
   const go = [["Home", "home", "1"], ["Map", "map", "2"], ["Devices", "devices", "3"], ["Activity", "activity", "4"], ["Findings", "findings", "5"], ["Wi-Fi", "wifi", "6"], ["Settings", "settings", "7"]]
     .map(([label, area, key]) => ({ label: `Go to ${label}`, key, run: () => selectArea(area) }));
-  const views = [["Connections", "flows"], ["Destinations", "destinations"], ["DNS", "dns"], ["Facts", "facts"], ["Pulse", "pulse"], ["Presence", "presence"], ["Devices to confirm", "links"], ["Internet quality", "quality"], ["Wi-Fi airspace", "airspace"], ["Findings inbox", "findings"], ["Anomalies in this window", "anomalies"], ["Incidents", "incidents"], ["Insights", "insights"], ["Policy builder", "policy"], ["Sensors", "sensors"]]
+  const views = [["Connections", "flows"], ["Destinations", "destinations"], ["DNS", "dns"], ["Facts", "facts"], ["Pulse", "pulse"], ["Presence", "presence"], ["Devices to confirm", "links"], ["Internet quality", "quality"], ["Wi-Fi airspace", "airspace"], ["Findings inbox", "findings"], ["Anomalies in this window", "anomalies"], ["Incidents", "incidents"], ["Insights", "insights"], ["Policy builder", "policy"], ["Blocklists and profiles", "manage"], ["Programs", "processes"], ["Sensors", "sensors"], ["Host agents", "agents"], ["Edges", "edges"], ["VPN sessions", "sessions"], ["VPN users", "vpnusers"]]
     .map(([label, t]) => ({ label: `Go to ${label}`, run: () => selectTab(t) }));
   const onMap = (f) => () => { if (state.tab !== "graph") selectTab("graph"); f(); };
   return [
@@ -3601,12 +3661,24 @@ function selectTab(t) {
   sub.innerHTML = sub.hidden ? "" : spec.tabs.map(([id, label]) => `<button type="button" data-tab="${id}" aria-current="${id === t ? "page" : "false"}">${label}</button>`).join("") +
     (spec.tools ? `<span class="spacer"></span>${spec.tools}` : "");
   document.body.toggleAttribute("data-plain", plainTabs.has(t));
+  // A view that hasn't drawn yet says it's coming, not nothing.
+  const body = $(`#view-${t} [id$="-body"]`);
+  if (body && !body.childElementCount) body.innerHTML = `<p class="muted loading" role="status">Loading…</p>`;
   updateTitle();
   syncFeed();
   return refresh();
 }
 
 const selectArea = (area) => selectTab(lastInArea[area] || areas[area].tabs[0][0]);
+
+// wifiTab shows Wi-Fi in the nav only once a monitor-mode sensor has heard a
+// network, ever: on a wired network it's a tab of empty tables. The palette and
+// links still reach it.
+function wifiTab() {
+  api("wifi", new URLSearchParams({ from: 0, to: Date.now() + units.d, limit: 1 }))
+    .then((rows) => { $("#nav-wifi").hidden = !rows?.length && areaOf(state.tab) !== "wifi"; })
+    .catch(() => {});
+}
 
 // closePanel hides the details, and forgets them for links.
 function closePanel() {
@@ -3758,15 +3830,16 @@ function init() {
   $("#pulse-q").oninput = () => { pulse.query = $("#pulse-q").value.trim().toLowerCase(); };
   $("#pulse-type").onchange = () => { pulse.type = $("#pulse-type").value; };
   const tabButtons = $$(".tabs button");
-  for (const [i, b] of tabButtons.entries()) {
+  for (const b of tabButtons) {
     b.onclick = () => selectArea(b.dataset.area);
     b.onkeydown = (e) => {
       if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
       e.preventDefault();
-      const n = e.key === "Home" ? 0 : e.key === "End" ? tabButtons.length - 1
-        : (i + (e.key === "ArrowRight" ? 1 : -1) + tabButtons.length) % tabButtons.length;
-      tabButtons[n].focus();
-      selectArea(tabButtons[n].dataset.area);
+      const shown = tabButtons.filter((x) => !x.hidden), at = shown.indexOf(b);
+      const n = e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1
+        : (at + (e.key === "ArrowRight" ? 1 : -1) + shown.length) % shown.length;
+      shown[n].focus();
+      selectArea(shown[n].dataset.area);
     };
   }
   $("#subtabs").onclick = (e) => {
@@ -3929,6 +4002,7 @@ function init() {
   // Installable, and survives the server restarting. Needs HTTPS or localhost.
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   selectTab(state.tab);
+  wifiTab();
   if (state.live) setLive(true);
   // A link with open= starts with those details.
   if (state.open) openEntity(state.open);

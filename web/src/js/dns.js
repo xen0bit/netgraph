@@ -21,7 +21,7 @@ export function settingsHTML(st, rules, { canEdit, names = {} }) {
   if (!st?.enabled) {
     return `<p>Off. With <code>-dns-listen :53</code> and <code>-dns-upstream-file</code> (a file of resolvers such as
       <code>tls://9.9.9.9#dns.quad9.net</code>), netgraph answers your network's lookups itself: it records every one,
-      and refuses names a blocklist under Findings → Manage, or a rule here, blocks. It answers only private addresses unless
+      and refuses names a blocklist under Rules → Blocklists, or a rule here, blocks. It answers only private addresses unless
       <code>-dns-allow</code> says otherwise. Point your DHCP server's DNS option at this machine.</p>
       ${rules?.length ? `<p class="muted">${rules.length} rules are saved for when it runs.</p>` : ""}`;
   }

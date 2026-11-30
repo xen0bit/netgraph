@@ -371,12 +371,12 @@ func TestWebUI(t *testing.T) {
 // clickTab reaches a view the way a person does: its area, then the view in it.
 func clickTab(tab string) chromedp.Action {
 	area := map[string]string{"flows": "activity", "dns": "activity", "facts": "activity", "destinations": "activity",
-		"findings": "findings", "anomalies": "findings", "incidents": "findings", "insights": "findings", "sensors": "settings", "graph": "map"}[tab]
+		"findings": "findings", "anomalies": "findings", "incidents": "findings", "insights": "findings", "sensors": "fleet", "graph": "map"}[tab]
 	if area == "" {
 		area = tab
 	}
 	acts := chromedp.Tasks{chromedp.Click(fmt.Sprintf(`.tabs button[data-area="%s"]`, area), chromedp.ByQuery)}
-	if area == "activity" || area == "findings" || area == "settings" {
+	if area == "activity" || area == "findings" || area == "fleet" {
 		acts = append(acts, chromedp.Click(fmt.Sprintf(`#subtabs button[data-tab="%s"]`, tab), chromedp.ByQuery))
 	}
 	return acts

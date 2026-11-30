@@ -15,9 +15,14 @@ function status(h) {
   }
 }
 
+// Without a sensor reporting, every card is as of the newest data, and says so:
+// "the last hour" would read as the hour just gone.
+const recent = (h, span) => (h.state === "ok" ? `in the last ${span}` : `in the ${span} before the newest data`);
+const cap = (t) => t[0].toUpperCase() + t.slice(1);
+
 function sinceTitle(h, firstVisit) {
-  if (firstVisit) return "In the last day";
-  if (h.since_clamped) return "In the last 7 days";
+  if (firstVisit) return cap(recent(h, "day"));
+  if (h.since_clamped) return cap(recent(h, "7 days"));
   return `Since you were last here, ${ago(h.as_of - h.since)}`;
 }
 
@@ -47,8 +52,8 @@ function trafficChart(t) {
     <div class="taxis"><span>${esc(stamp(start))}</span><span>peak ${esc(bytes(peak))} per ${Math.round(t.step / units.m)} min</span><span>${esc(clock(end))}</span></div>`;
 }
 
-function talkers(list) {
-  if (!list.length) return `<p class="muted">Nothing moved in the last hour.</p>`;
+function talkers(list, h) {
+  if (!list.length) return `<p class="muted">No device here moved traffic ${esc(recent(h, "hour"))}.</p>`;
   const total = (d) => d.bytes_in + d.bytes_out;
   const peak = Math.max(1, ...list.map(total));
   return `<ul class="talkers">${list.map((d) => `<li><button type="button" class="row-link" data-open="${esc(d.id)}">
@@ -134,19 +139,19 @@ export function homeHTML(h, rep, { firstVisit, origin, links = 0, extra = "" }) 
       ${links ? `<section class="card" aria-labelledby="h-links"><header class="card-head"><h2 id="h-links">${links === 1 ? "A device to confirm" : `${links} devices to confirm`}</h2><button type="button" data-tab="links">Review →</button></header>
         <p class="muted">${links === 1 ? "A private address looks like" : "Private addresses look like"} a device you already know.</p></section>` : ""}
       <section class="card" aria-labelledby="h-here">
-        <header class="card-head"><h2 id="h-here">${h.state === "ok" ? "Here now" : "Here at the end of the data"}</h2><span class="muted">${h.active.length}</span></header>
+        <header class="card-head"><h2 id="h-here">${h.state === "ok" ? "Here now" : "Active when the data ends"}</h2><span class="muted">${h.active.length}</span></header>
         ${people(h.active)}
       </section>
       ${extra}
       <section class="card" aria-labelledby="h-busy">
-        <header class="card-head"><h2 id="h-busy">Busiest in the last hour</h2></header>
-        ${talkers(h.top_talkers)}
+        <header class="card-head"><h2 id="h-busy">Busiest ${esc(recent(h, "hour"))}</h2></header>
+        ${talkers(h.top_talkers, h)}
       </section>
       <section class="card wide" aria-labelledby="h-traffic">
-        <header class="card-head"><h2 id="h-traffic">Traffic, last 24 hours</h2><button type="button" data-tab="graph">Open the map →</button></header>
+        <header class="card-head"><h2 id="h-traffic">Traffic, ${h.state === "ok" ? "last 24 hours" : "the 24 hours before the newest data"}</h2><button type="button" data-tab="graph">Open the map →</button></header>
         ${trafficChart(h.traffic)}
       </section>
-      ${quiet.length ? `<section class="card" aria-labelledby="h-sensors"><header class="card-head"><h2 id="h-sensors">Quiet sensors</h2><button type="button" data-tab="sensors">Sensors →</button></header>
+      ${quiet.length ? `<section class="card" aria-labelledby="h-sensors"><header class="card-head"><h2 id="h-sensors">Quiet sensors</h2><button type="button" data-tab="sensors">Fleet →</button></header>
         <ul class="finds">${quiet.map((x) => `<li><b>${esc(x.name)}</b> <span class="muted">last heard ${esc(ago(h.now - x.last_seen))}</span></li>`).join("")}</ul></section>` : ""}
     </div>
   </div>`;

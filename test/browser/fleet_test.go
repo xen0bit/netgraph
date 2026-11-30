@@ -5,8 +5,11 @@ package browser
 import (
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
+
+	"github.com/xen0bit/netgraph/internal/wire"
 )
 
 func TestSensorSettings(t *testing.T) {
@@ -100,8 +103,8 @@ func TestPolicyFromTheMap(t *testing.T) {
 	s.waitFor("the edge panel", `!!document.querySelector('#panel-body [data-policy="deny"]')`)
 	s.run(chromedp.Click(`#panel-body [data-policy="deny"]`, chromedp.ByQuery))
 	s.waitFor("it to say what stops", `document.querySelector("#status").textContent.includes("in the policy")`)
-	s.run(chromedp.Evaluate(`document.querySelector('[data-tab="findings"]')?.click()`, nil))
-	s.waitFor("Policy under Findings", `!!document.querySelector('#subtabs [data-tab="policy"]')`)
+	s.run(chromedp.Evaluate(`document.querySelector('.tabs [data-area="rules"]')?.click()`, nil))
+	s.waitFor("Policy under Rules", `!!document.querySelector('#subtabs [data-tab="policy"]')`)
 	s.run(chromedp.Click(`#subtabs [data-tab="policy"]`, chromedp.ByQuery))
 	s.waitFor("the rule", `document.querySelector('#policy-body tr[data-rule] [data-r="action"]')?.value === "deny"`)
 	s.waitFor("the impact", `/\d+ blocked/.test(document.querySelector("#policy-impact").textContent)`)
@@ -180,4 +183,41 @@ func TestPolicyIsText(t *testing.T) {
 func TestSettingsSaysAboutTheArchive(t *testing.T) {
 	s := open(t, "tab=settings", "")
 	s.waitFor("what it says", `document.querySelector("#settings-archive")?.textContent.startsWith("Off.")`)
+}
+
+// A sensor that's gone can be forgotten from its panel, after asking: it leaves
+// the list, and comes back if it reports again.
+func TestForgetASensor(t *testing.T) {
+	hello := func(seq uint64) []wire.Event {
+		return []wire.Event{{Seq: seq, Type: wire.TypeHello, TS: time.Now(), Hello: &wire.Hello{Name: "retired", Version: "v0.0.1", OS: "linux", Arch: "mipsle"}}}
+	}
+	ingestAs(t, "retired", hello(1))
+	s := open(t, "tab=sensors", "")
+	row := `[...document.querySelectorAll("#t-sensors tbody tr[data-i]")].find((r) => r.textContent.includes("retired"))`
+	s.waitFor("the sensor", `(() => { const r = `+row+`; if (r) r.click(); return !!r; })()`)
+	s.waitFor("Forget in its panel", `!!document.querySelector("#panel-body [data-fleet-forget]")`)
+	s.run(chromedp.Click(`#panel-body [data-fleet-forget]`, chromedp.ByQuery))
+	s.waitFor("the confirmation", `document.querySelector("#input-dialog").open && document.querySelector("#input-dialog-title").textContent.includes("retired")`)
+	s.run(chromedp.Click(`#input-dialog-ok`, chromedp.ByQuery))
+	s.waitFor("it gone", `document.querySelector("#panel").hidden && !(`+row+`)`)
+
+	ingestAs(t, "retired", hello(2))
+	s.run(chromedp.Evaluate(`document.querySelector("#refresh").click()`, nil))
+	s.waitFor("back when it reports", `!!(`+row+`)`)
+}
+
+// Host agents are listed under Fleet, each with a panel that can forget it.
+func TestAgentsUnderFleet(t *testing.T) {
+	s := open(t, "tab=agents", "")
+	s.waitFor("Agents under Fleet", `!document.querySelector("#view-agents").hidden && document.querySelector('.tabs [data-area="fleet"]').getAttribute("aria-selected") === "true"`)
+	var injected bool
+	s.run(chromedp.Evaluate(`import("/js/fleet.js").then((m) => {
+		const box = document.createElement("div");
+		const bad = "<img src=x onerror=window.pwned=1>";
+		box.innerHTML = m.agentDetail({name: bad, host: bad, os: bad, arch: bad, version: bad, upgrade_to: bad, capabilities: [bad]});
+		return !!box.querySelector("img") || !box.querySelector("[data-agent-forget]");
+	})`, &injected, awaitPromise))
+	if injected {
+		t.Error("an agent's own words became markup, or it can't be forgotten")
+	}
 }

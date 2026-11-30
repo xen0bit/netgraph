@@ -180,13 +180,19 @@ func (s *Store) Edges(ctx context.Context) ([]Edge, error) {
 }
 
 // DeleteEdge removes an edge, its credential and its configuration.
+//
+// It reports to ingest as a sensor of the same name, so that row is forgotten
+// too: an edge that keeps running and reporting puts it back.
 func (s *Store) DeleteEdge(ctx context.Context, name string) error {
-	res, err := s.w.ExecContext(ctx, `DELETE FROM edges WHERE name = ?`, name)
-	if err != nil {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE name = ?`, name)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrNoEdge
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE sensors SET forgotten = ? WHERE name = ? AND forgotten = 0`, ms(s.cfg.Now()), name)
 		return err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return ErrNoEdge
-	}
-	return nil
+	})
 }

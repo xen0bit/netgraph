@@ -81,3 +81,38 @@ func TestAgentRowsAge(t *testing.T) {
 		t.Fatalf("purge left %d processes, %d connections", len(procs), len(conns))
 	}
 }
+
+// A forgotten agent leaves the list but keeps what it reported, and comes
+// back the next time it reports.
+func TestForgottenAgentComesBackWhenItReports(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ng.db"), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	batch := func(seq uint64) {
+		t.Helper()
+		if _, err := st.IngestAgentBatch(ctx, &agent.Batch{Version: agent.Version, Agent: "laptop", Boot: "b", Seq: seq,
+			Processes: []agent.Process{{PID: 42, Path: "/usr/bin/curl"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch(1)
+	if err := st.ForgetAgent(ctx, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := st.Agents(ctx); len(a) != 0 {
+		t.Errorf("forgotten, still listed: %+v", a)
+	}
+	if p, _ := st.AgentProcesses(ctx, "laptop", 10); len(p) != 1 {
+		t.Errorf("what it reported went too: %+v", p)
+	}
+	if err := st.ForgetAgent(ctx, "nobody"); err == nil {
+		t.Error("forgot an agent that never was")
+	}
+	batch(2)
+	if a, _ := st.Agents(ctx); len(a) != 1 {
+		t.Errorf("reported again, not back: %+v", a)
+	}
+}

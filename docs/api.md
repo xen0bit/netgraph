@@ -122,10 +122,12 @@ are unix milliseconds.
 | `GET /api/v1/agents` | optional host agents with counts |
 | `GET /api/v1/agents/{name}/processes` | an agent's latest processes |
 | `GET /api/v1/agents/{name}/connections` | an agent's latest process-attributed connections with `predicted`, `scope` (`host`, `process` or `default`: what decided it) and `actual` (`deny` only when the agent dropped it) |
+| `DELETE /api/v1/agents/{name}` | forgets a host agent: off the list until it reports again. Its processes and connections stay until retention. `204`, or `404`. Operator |
 | `GET /api/v1/archive` | `{enabled, bytes, files, oldest, newest}`: the long-term archive. Viewer |
 | `GET /api/v1/sensors` | `[{name, version, os, arch, interfaces, first_seen, last_seen, stats, status, problems, upgrade_to, settable, config, in_effect, config_applied, takes_config}]`. `status` is `ok`, `quiet` or `struggling`; `problems` says what's going wrong now, from the difference between its last two reports; `upgrade_to` is set if it's older than the server |
 | `GET /api/v1/sensors/{name}/config` | what's been asked of this name alone, `%2A` for all sensors: `{log_level, rdns, active_timeout_s, flush_s}`. Viewer |
 | `PUT /api/v1/sensors/{name}/config` | replaces it; `{}` clears it. `204`, or `400`. Operator |
+| `DELETE /api/v1/sensors/{name}` | forgets a sensor: off the lists and the stale-sensor check, its own settings dropped. What it recorded stays, and it's back if it reports again. `204`, or `404`. Operator |
 | `GET /api/v1/sensor/config` | what a sensor asks, with the ingest token and `X-Netgraph-Sensor`: the fleet's settings with its own on top |
 | `GET /api/v1/wifi` | `[{bssid, ssid, security, channel, clients, first_seen, last_seen}]`, from monitor-mode sensors |
 | `GET /api/v1/live` | server-sent events: `event: ingest` with `[{type, ts, entity, label, detail}]` per batch |

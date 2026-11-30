@@ -74,7 +74,7 @@ through, not validated.
 
 Two things decide what's refused:
 
-- **Blocklists** (Findings → Manage, or `netgraph blocklist`): hosts files,
+- **Blocklists** (Rules → Blocklists and profiles, or `netgraph blocklist`): hosts files,
   domain lists, and AdGuard/Adblock rules: `||ads.example^` blocks a name and its
   subdomains, `@@||ok.ads.example^` excepts one. A rule with modifiers
   (`$client`, `$dnsrewrite`) or wildcards means more than a name and is counted

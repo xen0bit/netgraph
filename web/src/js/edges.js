@@ -1,4 +1,4 @@
-// Settings → Edges: the netgraph-edge boxes this server controls. Anyone may see
+// Fleet → Edges: the netgraph-edge boxes this server controls. Anyone may see
 // which edges exist and whether they run what they were given; enrolling one,
 // and reading or writing its listeners, is an admin's, because a configuration
 // holds listener keys and passwords. Names, reports and listeners come from

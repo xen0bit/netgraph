@@ -276,7 +276,7 @@ lease file across, or run a sensor there.
 
 ### Managing sensors
 
-Settings → Sensors shows how each sensor is doing: `Reporting`, `Quiet`, or `Struggling` with what's
+Fleet → Sensors shows how each sensor is doing: `Reporting`, `Quiet`, or `Struggling` with what's
 going wrong now (dropped packets, lost events, failed sends, a full flow table), judged from the
 change between its last two reports, so last week's drops don't count. A sensor older than the
 server gets an `Upgrade` prompt saying what to install. netgraph never changes software on a router itself.
@@ -732,7 +732,7 @@ database alone. The reverse is fine: an older schema is migrated forward on
 start.
 
 Sensors report their version. One older than the server gets an `Upgrade`
-prompt in Settings → Sensors saying what to install; netgraph never changes
+prompt in Fleet → Sensors saying what to install; netgraph never changes
 software on a router itself. Sensors ask for settings every minute
 (`-remote-config`, on by default; `-remote-config=false` ignores them).
 

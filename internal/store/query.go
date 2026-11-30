@@ -2155,7 +2155,7 @@ func (s *Store) WiFiGroupKeysSince(ctx context.Context, since int64) ([]wire.WiF
 }
 
 func (s *Store) Sensors(ctx context.Context) ([]model.Sensor, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT name, version, first_seen, last_seen, hello, stats, stats_prev FROM sensors ORDER BY name`)
+	rows, err := s.r.QueryContext(ctx, `SELECT name, version, first_seen, last_seen, hello, stats, stats_prev FROM sensors WHERE forgotten = 0 ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}

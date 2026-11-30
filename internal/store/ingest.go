@@ -357,7 +357,7 @@ func (g *ingester) batch(ctx context.Context, sensor, boot string, events []wire
 			return res, nil, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sensors SET last_seen = max(last_seen, ?) WHERE id = ?`, now, sid); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE sensors SET last_seen = max(last_seen, ?), forgotten = 0 WHERE id = ?`, now, sid); err != nil {
 		tx.Rollback()
 		return res, nil, err
 	}
@@ -401,7 +401,7 @@ func (g *ingester) sensorID(ctx context.Context, name string, now int64) (int64,
 	}
 	var id int64
 	err := g.tx.QueryRowContext(ctx, `INSERT INTO sensors (name, first_seen, last_seen) VALUES (?, ?, ?)
-		ON CONFLICT (name) DO UPDATE SET last_seen = excluded.last_seen RETURNING id`, name, now, now).Scan(&id)
+		ON CONFLICT (name) DO UPDATE SET last_seen = excluded.last_seen, forgotten = 0 RETURNING id`, name, now, now).Scan(&id)
 	if err == nil {
 		g.sensors[name] = id
 	}

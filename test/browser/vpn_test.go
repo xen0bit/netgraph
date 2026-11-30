@@ -35,23 +35,7 @@ func TestVPNSessionsTab(t *testing.T) {
 			User: `alice<img src=x onerror="window.pwned=1">`, Addrs: []netip.Prefix{netip.MustParsePrefix("10.11.11.7/32")},
 		}},
 	}
-	var body bytes.Buffer
-	for _, ev := range evs {
-		b, _ := json.Marshal(ev)
-		body.Write(append(b, '\n'))
-	}
-	req, _ := http.NewRequest("POST", baseURL+"/api/v1/ingest", &body)
-	req.Header.Set("Content-Type", wire.ContentType)
-	req.Header.Set(wire.HeaderSensor, "edge-journey")
-	req.Header.Set(wire.HeaderBoot, "b1")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		t.Fatalf("ingest: %s", resp.Status)
-	}
+	ingestAs(t, "edge-journey", evs)
 
 	s := open(t, window()+"&tab=sessions", "")
 	row := `[...document.querySelectorAll("#t-sessions tbody tr[data-i]")].find((r) => r.textContent.includes("alice<img"))`
@@ -66,5 +50,27 @@ func TestVPNSessionsTab(t *testing.T) {
 	s.eval(`!!document.querySelector("#panel-body img") || !!window.pwned`, &bad)
 	if bad {
 		t.Fatal("a username was rendered as HTML in the details")
+	}
+}
+
+// ingestAs delivers events as the named sensor would.
+func ingestAs(t *testing.T, sensor string, evs []wire.Event) {
+	t.Helper()
+	var body bytes.Buffer
+	for _, ev := range evs {
+		b, _ := json.Marshal(ev)
+		body.Write(append(b, '\n'))
+	}
+	req, _ := http.NewRequest("POST", baseURL+"/api/v1/ingest", &body)
+	req.Header.Set("Content-Type", wire.ContentType)
+	req.Header.Set(wire.HeaderSensor, sensor)
+	req.Header.Set(wire.HeaderBoot, "b1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("ingest: %s", resp.Status)
 	}
 }

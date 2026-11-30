@@ -80,7 +80,12 @@ type Hello struct {
 	ActiveTimeout time.Duration `json:"active_timeout"`
 	// Config is what it's doing now, if it takes settings from the server.
 	Config *SensorConfig `json:"config,omitempty"`
+	// Role is what's reporting, if not a sensor: "edge" for netgraph-edge.
+	Role string `json:"role,omitempty"`
 }
+
+// RoleEdge is Hello.Role for netgraph-edge.
+const RoleEdge = "edge"
 
 type Interface struct {
 	Name     string         `json:"name"`
