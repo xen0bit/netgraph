@@ -5,7 +5,7 @@ import { reelFrame, reelDiff } from "./reel.js";
 import { esc, units, parseSpan, fmtSpan, bytes, pad2, clock, stamp, ago, badge, distinct } from "./util.js";
 import { homeHTML, installBlock } from "./home.js";
 import { parseWhen, fuzzy } from "./palette.js";
-import { tokens, lastToken, localSuggestions, searched, dirs } from "./filters.js";
+import { tokens, lastToken, localSuggestions, searched, dirs, filterParams, filterTerm, kindWords } from "./filters.js";
 import { passportHTML } from "./passport.js";
 import { Privacy } from "./privacy.js";
 import { findingsHTML, findingDetail } from "./findings.js";
@@ -163,26 +163,8 @@ function saveHash() {
 
 let lastHash = "";
 
-// parseFilter turns "device:x domain:y word" into API parameters; a bare
-// word is a domain, an IPv6 address an ip, a MAC a device.
-function parseFilter(s) {
-  const out = {};
-  for (const tok of s.trim().split(/\s+/).filter(Boolean)) {
-    const i = tok.indexOf(":");
-    const k = i > 0 ? tok.slice(0, i) : "";
-    const v = tok.slice(i + 1);
-    if (["device", "ip", "domain", "port", "proto", "app", "dir", "asn", "cc", "multicast"].includes(k)) out[k] = v;
-    // The server reads these through its device filter, so one device term applies.
-    else if (["type", "owner", "group"].includes(k)) out.device = tok;
-    else if (/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(tok)) out.device = tok;
-    else if (tok.split(":").length > 2) out.ip = tok;
-    else out.domain = tok;
-  }
-  return out;
-}
-
 function params(extra = {}) {
-  const p = new URLSearchParams({ from: state.to - state.span, to: state.to, ...parseFilter(state.filter), ...extra });
+  const p = new URLSearchParams({ from: state.to - state.span, to: state.to, ...filterParams(state.filter), ...extra });
   if (state.rec.follow) {
     const [kind, ...rest] = state.rec.follow.split(":");
     const key = rest.join(":");
@@ -1287,6 +1269,7 @@ const tables = {
       (d) => d.bytes_in, (d) => d.active_from],
     id: (d) => d.id,
     sort: (d) => -(d.bytes_in + d.bytes_out),
+    terms: (d) => [d.mac && `device:${d.mac}`, d.type && `type:${d.type}`],
   },
   destinations: {
     // A name a server answers for has thousands of visitors' addresses: list a
@@ -1298,6 +1281,7 @@ const tables = {
       d.connections, d.devices, bytes(d.bytes_out), bytes(d.bytes_in), stamp(d.first_seen), stamp(d.last_seen)],
     keys: [(d) => d.label, (d) => d.kind, (d) => d.connections, (d) => d.devices, (d) => d.bytes_out, (d) => d.bytes_in, (d) => d.first_seen, (d) => d.last_seen],
     id: (d) => d.kind === "ip" ? `ip:${d.key}` : `domain:${d.key}`,
+    terms: (d) => [d.kind === "ip" ? `ip:${d.key}` : `domain:${d.key}`],
   },
   flows: {
     cols: ["Opened", "Dir", "Client", "", "Server", "Name", "App", "State", "Sent", "Received", "Last"],
@@ -1329,6 +1313,12 @@ const tables = {
       (f) => (f.direction === "in" ? f.device_name || addrKey(f.server_ip) : f.peer_name || addrKey(f.server_ip)),
       (f) => f.name, (f) => f.app, (f) => f.state, (f) => f.bytes_out, (f) => f.bytes_in, (f) => f.last_seen],
     id: peerID,
+    terms: (f) => {
+      const dev = f.device?.startsWith("device:") ? `device:${f.device.slice(7)}` : "";
+      const out = f.direction !== "in";
+      return ["", f.direction && `dir:${f.direction}`, out ? dev || `ip:${f.client_ip}` : `ip:${f.client_ip}`, "",
+        out ? `ip:${f.server_ip}` : dev || `ip:${f.server_ip}`, f.name && !/\s/.test(f.name) && `domain:${f.name}`, f.app && `app:${f.app}`];
+    },
   },
   dns: {
     cols: ["Time", "Device", "Type", "Name", "Result", "ms", "Answers (TTL)", ""],
@@ -1346,6 +1336,7 @@ const tables = {
     keys: [(q) => q.ts, (q) => q.device_name || addrKey(q.client_ip), (q) => q.qtype, (q) => q.qname, (q) => q.rcode,
       (q) => q.latency_ms, (q) => q.answers?.length || 0, () => 0],
     id: (q) => `domain:${q.qname}`,
+    terms: (q) => ["", `ip:${q.client_ip}`, "", q.qname && !/\s/.test(q.qname) && `domain:${q.qname}`],
   },
   facts: {
     cols: ["Relation", "From", "To", "From time", "Until", "Seen", "Source", "Details"],
@@ -1599,6 +1590,9 @@ function renderTable(t) {
     if (b) { sortBy(t, Number(b.dataset.col)); return; }
     const act = e.target.closest("[data-dns-act]");
     if (act) { dnsQuick(act.dataset.dnsName, act.dataset.dnsAct); return; }
+    // A cell's filter button: this value, in or out of the filter.
+    const ct = e.target.closest("button[data-term]");
+    if (ct) { termMenu(ct); return; }
     // A link in a cell opens what it names, not the row.
     const link = e.target.closest("a[data-id]");
     if (link) { e.preventDefault(); openEntity(link.dataset.id); return; }
@@ -1629,7 +1623,10 @@ function renderTable(t) {
     el.innerHTML = head + `<tbody><tr><td class="empty" colspan="${span}">Nothing in this window.${windowed(t) ? emptyAction() : ""}</td></tr></tbody>`;
     return;
   }
-  const rowHTML = (r, i) => `<tr data-i="${i}" tabindex="0">${spec.row(r).map((c, j) => (shown(j) ? `<td class="${spec.num?.includes(j) ? "num" : ""}">${c}</td>` : "")).join("")}</tr>`;
+  const rowHTML = (r, i) => {
+    const terms = spec.terms?.(r) || [];
+    return `<tr data-i="${i}" tabindex="0">${spec.row(r).map((c, j) => (shown(j) ? `<td class="${spec.num?.includes(j) ? "num" : ""}">${c}${terms[j] ? cellAct(terms[j]) : ""}</td>` : "")).join("")}</tr>`;
+  };
   if (rows.length <= chunkedFrom) {
     el.innerHTML = head + "<tbody>" + rows.map(rowHTML).join("") + "</tbody>";
     return;
@@ -1901,16 +1898,17 @@ async function renderGraph(seq) {
 
 // --- on the map --------------------------------------------------------------------
 
-// A filter for one thing on the map, as the filter box's grammar writes it.
-function filterTerm(id) {
-  const i = id.indexOf(":");
-  const kind = id.slice(0, i), key = id.slice(i + 1);
-  if (kind === "device") return `device:${key}`;
-  if (kind === "domain") return `domain:${key}`;
-  if (kind === "site") return `domain:*${key}`;
-  if (kind === "ip") return `ip:${key}`;
-  if (kind === "asn") return `asn:${key}`;
-  return "";
+// Why a node has no filter, for the menu to say rather than leave it out.
+function unfilterable(n) {
+  if (n.kind === "fingerprint") return "Only TLS (JA4) fingerprints are recorded per connection";
+  return "Nothing the filter can name";
+}
+
+// addTerm puts a term in the filter, or one leaving it out, keeping the rest.
+function addTerm(term, leaveOut = false) {
+  const t = tokens(state.filter).filter((x) => x !== term && x !== `-${term}`);
+  t.push(term.split(" ").map((x) => (leaveOut ? `-${x}` : x)).join(" "));
+  return applyFilterText(t.join(" "));
 }
 
 // The edge whose panel is open, for its own actions (what-if, policy).
@@ -1995,7 +1993,11 @@ function openMapMenu(target, x, y) {
     const term = filterTerm(n.id);
     items.push(["Details", () => openEntity(n.id)]);
     if (n.kind === "device") items.push(["Rename…", () => openEntity(n.id).then(() => $("#panel-body form.rename input")?.focus())]);
-    if (term) items.push([`Filter to this ${n.kind}`, () => applyFilterText(term)]);
+    const what = n.kind === "other" ? (n.id.startsWith("other:clients:") ? "these clients" : "these destinations") : `this ${kindWords[n.kind] || n.kind}`;
+    if (term) {
+      items.push([`Filter to ${what}`, () => applyFilterText(term)]);
+      if (!term.includes(" ")) items.push([`Leave ${what} out`, () => addTerm(term, true)]);
+    } else items.push([`Filter to ${what}`, null, unfilterable(n)]);
     if (["device", "domain", "site", "ip", "asn"].includes(n.kind)) items.push(["Follow in Recorder", () => follow(n.id)]);
     items.push(["Add a note…", () => openNote(n.id)]);
     if (expansionQueries(n.id)) items.push([n.id.startsWith("site:") ? "Open into its names" : "Show all of them here", () => toggleExpand(n.id)]);
@@ -2018,29 +2020,50 @@ function openMapMenu(target, x, y) {
   } else {
     items.push(["Fit to view", () => diagram.fit()], ["Re-arrange", () => diagram.rearrange()]);
   }
+  showMenu(items, x, y, () => diagram.canvas.focus());
+}
+
+// cellAct is a cell's button to filter by its value.
+const cellAct = (term) => `<button type="button" class="cell-act" data-term="${esc(term)}" title="Filter by ${esc(term)}" aria-label="Filter by ${esc(term)}">⋯</button>`;
+
+function termMenu(b) {
+  const term = b.dataset.term, r = b.getBoundingClientRect();
+  const single = !term.includes(" ");
+  showMenu([
+    [`Filter to ${term}`, () => applyFilterText(term)],
+    [`Add ${term} to the filter`, () => addTerm(term)],
+    single ? [`Leave ${term} out`, () => addTerm(term, true)] : null,
+  ].filter(Boolean), r.left, r.bottom, () => b.focus());
+}
+
+// showMenu is a small menu at x, y: [label, run, why-disabled] items, arrow
+// keys to move, Escape to close and give focus back.
+function showMenu(items, x, y, back) {
+  closeMapMenu();
   const menu = document.createElement("div");
   menu.id = "map-menu";
   menu.className = "map-menu";
   menu.setAttribute("role", "menu");
-  for (const [label, run] of items) {
+  for (const [label, run, why] of items) {
     const b = document.createElement("button");
     b.type = "button";
     b.setAttribute("role", "menuitem");
     b.textContent = label;
-    b.onclick = () => { closeMapMenu(); run(); };
+    if (run) b.onclick = () => { closeMapMenu(); run(); };
+    else { b.disabled = true; b.setAttribute("aria-disabled", "true"); b.title = why || ""; }
     menu.append(b);
   }
   document.body.append(menu);
   const r = menu.getBoundingClientRect();
   menu.style.left = `${Math.min(x, innerWidth - r.width - 6)}px`;
   menu.style.top = `${Math.min(y, innerHeight - r.height - 6)}px`;
-  menu.querySelector("button")?.focus();
+  menu.querySelector("button:not([disabled])")?.focus();
   menu.onkeydown = (ev) => {
-    const bs = [...menu.querySelectorAll("button")];
+    const bs = [...menu.querySelectorAll("button:not([disabled])")];
     const i = bs.indexOf(document.activeElement);
     if (ev.key === "ArrowDown") { ev.preventDefault(); bs[(i + 1) % bs.length].focus(); }
     else if (ev.key === "ArrowUp") { ev.preventDefault(); bs[(i - 1 + bs.length) % bs.length].focus(); }
-    else if (ev.key === "Escape") { ev.stopPropagation(); closeMapMenu(); diagram.canvas.focus(); }
+    else if (ev.key === "Escape") { ev.stopPropagation(); closeMapMenu(); back?.(); }
   };
 }
 
@@ -2208,7 +2231,7 @@ async function openEntity(id, { anomaly } = {}) {
     ${facts ? `<h3>Relationships in this window</h3><ul>${facts}</ul>` : ""}
     ${flows ? `<h3>Connections</h3><ul>${flows}</ul>` : ""}
     ${timeline ? `<h3>Timeline</h3><ul>${timeline}</ul>` : ""}
-    <p><a data-filter="${esc(filterFor(d))}">Filter the window to this ${esc(d.kind)}</a> · <a data-follow="${esc(d.id)}">Follow in Recorder</a></p>`;
+    <p>${filterFor(d) ? `<a data-filter="${esc(filterFor(d))}">Filter the window to this ${esc(kindWords[d.kind] || d.kind)}</a> · ` : ""}<a data-follow="${esc(d.id)}">Follow in Recorder</a></p>`;
   $("#autopsy-anomaly")?.addEventListener("click", async (e) => {
     e.target.disabled = true;
     try {
@@ -2279,12 +2302,8 @@ function processIntro(d) {
 }
 
 function filterFor(d) {
-  if (d.kind === "process") return `device:${(d.attrs?.device || "").slice("device:".length)}`;
-  if (d.kind === "device") return `device:${d.key}`;
-  if (d.kind === "ip") return `ip:${d.key}`;
-  if (d.kind === "domain" || d.kind === "site") return `domain:${d.key}`;
-  if (d.kind === "asn") return `asn:${d.key}`;
-  return "";
+  if (d.kind === "site") return `domain:*${d.key}`;
+  return filterTerm(`${d.kind}:${d.key}`);
 }
 
 // openRest explains a graph's "N more destinations" (or "N more clients")

@@ -79,12 +79,37 @@ type Filter struct {
 	ASN     uint32
 	Country string
 
+	// Process is a program a host agent named, as its entity's key:
+	// "device:MAC/name". It matches the connections whose sockets that agent
+	// reported for that program while they were open.
+	Process string
+	// User is a VPN user as an edge proved them (a glob), and Session one VPN
+	// session's id: the connections attributed to it.
+	User    string
+	Session int64
+	Sensor  string // the sensor or edge that recorded it
+	JA4     string // the client's TLS fingerprint
+	// Not leaves out what any one of its terms matches: "-domain:x".
+	Not *Filter
+
 	Multicast bool // include multicast/broadcast traffic
 	Limit     int  // maximum rows; 0 means the endpoint's default
 	Offset    int  // rows to skip, for paging
 	// Sort orders flows across the whole window, before Limit: one of FlowSorts.
 	// Empty is busiest first. Hourly answers keep their own order.
 	Sort string
+}
+
+// Narrow is whether the filter has a term only a connection can match: a
+// device qualifies for it only through a connection that does.
+func (f Filter) Narrow() bool {
+	return f.Port != 0 || f.Proto != "" || f.App != "" || f.Dir != "" || f.ASN != 0 || f.Country != "" ||
+		f.Process != "" || f.User != "" || f.Session != 0 || f.Sensor != "" || f.JA4 != "" || f.Not != nil
+}
+
+// terms is whether the filter has any term at all, windows and paging aside.
+func (f Filter) terms() bool {
+	return f.Narrow() || f.Device != "" || f.IP != "" || f.Domain != ""
 }
 
 // FlowSorts are the columns flows can be sorted by on the server, each with
@@ -1414,23 +1439,9 @@ func (f Filter) Values() url.Values {
 	if !f.To.IsZero() {
 		v.Set("to", strconv.FormatInt(f.To.UnixMilli(), 10))
 	}
-	set := func(k, s string) {
-		if s != "" {
-			v.Set(k, s)
-		}
-	}
-	set("device", f.Device)
-	set("ip", f.IP)
-	set("domain", f.Domain)
-	set("proto", f.Proto)
-	set("app", f.App)
-	set("dir", f.Dir)
-	set("cc", f.Country)
-	if f.ASN != 0 {
-		v.Set("asn", strconv.FormatUint(uint64(f.ASN), 10))
-	}
-	if f.Port != 0 {
-		v.Set("port", strconv.Itoa(f.Port))
+	f.setTerms(v, "")
+	if f.Not != nil {
+		f.Not.setTerms(v, notPrefix)
 	}
 	if f.Multicast {
 		v.Set("multicast", "1")
@@ -1447,8 +1458,41 @@ func (f Filter) Values() url.Values {
 	return v
 }
 
+// notPrefix marks a term that leaves out what it matches: not_domain=x.
+const notPrefix = "not_"
+
+// setTerms encodes the filter's terms, each key with prefix.
+func (f Filter) setTerms(v url.Values, prefix string) {
+	set := func(k, s string) {
+		if s != "" {
+			v.Set(prefix+k, s)
+		}
+	}
+	set("device", f.Device)
+	set("ip", f.IP)
+	set("domain", f.Domain)
+	set("proto", f.Proto)
+	set("app", f.App)
+	set("dir", f.Dir)
+	set("cc", f.Country)
+	set("process", f.Process)
+	set("user", f.User)
+	set("sensor", f.Sensor)
+	set("ja4", f.JA4)
+	if f.ASN != 0 {
+		v.Set(prefix+"asn", strconv.FormatUint(uint64(f.ASN), 10))
+	}
+	if f.Port != 0 {
+		v.Set(prefix+"port", strconv.Itoa(f.Port))
+	}
+	if f.Session != 0 {
+		v.Set(prefix+"session", strconv.FormatInt(f.Session, 10))
+	}
+}
+
 // ParseFilter decodes URL query parameters. Times may be unix
-// milliseconds, RFC 3339, or relative to now ("-1h", "now").
+// milliseconds, RFC 3339, or relative to now (-15m). A term with not_ in
+// front of its key leaves out what it matches.
 func ParseFilter(v url.Values, now time.Time) (Filter, error) {
 	var f Filter
 	var err error
@@ -1462,37 +1506,15 @@ func ParseFilter(v url.Values, now time.Time) (Filter, error) {
 			return f, fmt.Errorf("to: %w", err)
 		}
 	}
-	f.Device, f.IP, f.Domain = v.Get("device"), v.Get("ip"), v.Get("domain")
-	f.Proto, f.App = strings.ToLower(v.Get("proto")), v.Get("app")
-	if f.Proto != "" && !validProto(f.Proto) {
-		return f, fmt.Errorf("proto: %q is not a protocol name or 0-255", f.Proto)
+	if err := f.parseTerms(v, ""); err != nil {
+		return f, err
 	}
-	switch f.Dir = v.Get("dir"); f.Dir {
-	case "", DirOut, DirIn, DirLocal, DirExternal:
-	default:
-		return f, fmt.Errorf("dir: %q is not out, in, local or external", f.Dir)
+	var not Filter
+	if err := not.parseTerms(v, notPrefix); err != nil {
+		return f, err
 	}
-	if s := v.Get("port"); s != "" {
-		if f.Port, err = strconv.Atoi(s); err != nil || f.Port < 0 || f.Port > 65535 {
-			return f, fmt.Errorf("port: %q is not a port number", s)
-		}
-	}
-	if f.IP != "" {
-		if _, err := netip.ParsePrefix(f.IP); err != nil {
-			if _, aerr := netip.ParseAddr(f.IP); aerr != nil {
-				return f, fmt.Errorf("ip: %q is not an address or CIDR", f.IP)
-			}
-		}
-	}
-	if s := v.Get("asn"); s != "" {
-		if f.ASN, err = ParseASN(s); err != nil {
-			return f, fmt.Errorf("asn: %w", err)
-		}
-	}
-	if s := v.Get("cc"); s != "" {
-		if f.Country, err = ParseCountry(s); err != nil {
-			return f, fmt.Errorf("cc: %w", err)
-		}
+	if not.terms() {
+		f.Not = &not
 	}
 	f.Multicast = v.Get("multicast") == "1" || v.Get("multicast") == "true"
 	if s := v.Get("limit"); s != "" {
@@ -1512,6 +1534,62 @@ func ParseFilter(v url.Values, now time.Time) (Filter, error) {
 		f.Sort = s
 	}
 	return f, nil
+}
+
+// maxTerm bounds a filter term's text: a name, a glob or a fingerprint.
+const maxTerm = 512
+
+// parseTerms reads the filter's terms, each key with prefix.
+func (f *Filter) parseTerms(v url.Values, prefix string) error {
+	get := func(k string) string { return v.Get(prefix + k) }
+	for _, k := range []string{"device", "ip", "domain", "process", "user", "sensor", "ja4"} {
+		if len(get(k)) > maxTerm {
+			return fmt.Errorf("%s%s: longer than %d characters", prefix, k, maxTerm)
+		}
+	}
+	var err error
+	f.Device, f.IP, f.Domain = get("device"), get("ip"), get("domain")
+	f.Process, f.User, f.Sensor, f.JA4 = get("process"), get("user"), get("sensor"), get("ja4")
+	if f.Process != "" && !strings.Contains(f.Process, "/") {
+		return fmt.Errorf("%sprocess: %q is not device/program", prefix, f.Process)
+	}
+	if s := get("session"); s != "" {
+		if f.Session, err = strconv.ParseInt(s, 10, 64); err != nil || f.Session <= 0 {
+			return fmt.Errorf("%ssession: %q is not a session number", prefix, s)
+		}
+	}
+	f.Proto, f.App = strings.ToLower(get("proto")), get("app")
+	if f.Proto != "" && !validProto(f.Proto) {
+		return fmt.Errorf("%sproto: %q is not a protocol name or 0-255", prefix, f.Proto)
+	}
+	switch f.Dir = get("dir"); f.Dir {
+	case "", DirOut, DirIn, DirLocal, DirExternal:
+	default:
+		return fmt.Errorf("%sdir: %q is not out, in, local or external", prefix, f.Dir)
+	}
+	if s := get("port"); s != "" {
+		if f.Port, err = strconv.Atoi(s); err != nil || f.Port < 0 || f.Port > 65535 {
+			return fmt.Errorf("%sport: %q is not a port number", prefix, s)
+		}
+	}
+	if f.IP != "" {
+		if _, err := netip.ParsePrefix(f.IP); err != nil {
+			if _, aerr := netip.ParseAddr(f.IP); aerr != nil {
+				return fmt.Errorf("%sip: %q is not an address or CIDR", prefix, f.IP)
+			}
+		}
+	}
+	if s := get("asn"); s != "" {
+		if f.ASN, err = ParseASN(s); err != nil {
+			return fmt.Errorf("%sasn: %w", prefix, err)
+		}
+	}
+	if s := get("cc"); s != "" {
+		if f.Country, err = ParseCountry(s); err != nil {
+			return fmt.Errorf("%scc: %w", prefix, err)
+		}
+	}
+	return nil
 }
 
 func validProto(p string) bool {

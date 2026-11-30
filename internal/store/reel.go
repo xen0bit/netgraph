@@ -188,7 +188,7 @@ func (s *Store) reelRows(ctx context.Context, f model.Filter, from, to int64, so
 	case precisionMinute:
 		width = minuteMS
 		w.add("bucket < ? AND bucket >= ?", to, from-from%minuteMS)
-		if err := s.flowWhere(ctx, f, w, hourlyCols); err != nil {
+		if err := s.flowWhere(ctx, f, w, minuteCols); err != nil {
 			return err
 		}
 		q = `SELECT client_device, client_ip, remote_ip, name, direction, remote_asn, bucket, bucket, sum(bytes_out), sum(bytes_in) FROM traffic_minute WHERE ` + w.sql() + ` GROUP BY bucket, client_device, client_ip, remote_ip, name, direction, remote_asn`

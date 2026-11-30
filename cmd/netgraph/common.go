@@ -99,6 +99,7 @@ type filterFlags struct {
 	from, to                  string
 	device, ip, domain, proto string
 	app, dir, asn, country    string
+	text                      string
 	port, limit, offset       int
 	multicast                 bool
 	fromSet, toSet            bool
@@ -117,6 +118,7 @@ func (f *filterFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.asn, "asn", "", "the remote end's network: an AS number (13335 or AS13335); needs the server's -asn-file")
 	fs.StringVar(&f.country, "cc", "", "the remote end's country: a two-letter code; needs the server's -asn-file")
 	fs.BoolVar(&f.multicast, "multicast", false, "include multicast and broadcast traffic")
+	fs.StringVar(&f.text, "filter", "", "the filter box's grammar, which also has process:, user:, session:, sensor:, ja4: and -term to leave one out: 'device:tv -domain:*.example.com'")
 	fs.IntVar(&f.limit, "limit", 0, "maximum rows (0: default)")
 	fs.IntVar(&f.offset, "offset", 0, "rows to skip, for paging")
 }
@@ -149,7 +151,24 @@ func (f *filterFlags) filter() (model.Filter, error) {
 	if !from.Before(to) {
 		return model.Filter{}, errors.New("-from must be before -to")
 	}
-	mf := model.Filter{From: from, To: to, Device: f.device, IP: f.ip, Domain: f.domain, Port: f.port, Proto: f.proto, App: f.app, Dir: f.dir, Multicast: f.multicast, Limit: f.limit, Offset: f.offset}
+	// -filter first, and the flags of their own over it.
+	mf, err := model.ParseFilterText(f.text)
+	if err != nil {
+		return model.Filter{}, fmt.Errorf("-filter: %w", err)
+	}
+	mf.From, mf.To, mf.Limit, mf.Offset = from, to, f.limit, f.offset
+	mf.Multicast = mf.Multicast || f.multicast
+	for _, o := range []struct {
+		v   string
+		dst *string
+	}{{f.device, &mf.Device}, {f.ip, &mf.IP}, {f.domain, &mf.Domain}, {f.proto, &mf.Proto}, {f.app, &mf.App}, {f.dir, &mf.Dir}} {
+		if o.v != "" {
+			*o.dst = o.v
+		}
+	}
+	if f.port != 0 {
+		mf.Port = f.port
+	}
 	if f.asn != "" {
 		if mf.ASN, err = model.ParseASN(f.asn); err != nil {
 			return model.Filter{}, fmt.Errorf("-asn: %w", err)
