@@ -19,6 +19,7 @@ import { processesSpec, programDetail } from "./processes.js";
 import { sessionsSpec, sessionDetail } from "./vpn.js";
 import { edgesHTML, issuedHTML, editorHTML, listenersText, usersHTML, peersHTML, madeHTML } from "./edges.js";
 import { clientsHTML, issuedHTML as clientIssuedHTML, onboardURL, clientDetail } from "./clients.js";
+import { qrSVG } from "./qr.js";
 import { blockedBy, settingsHTML as dnsSettingsHTML, homeCard as dnsHomeCard } from "./dns.js";
 
 const $ = (s) => document.querySelector(s);
@@ -1012,6 +1013,8 @@ function showClientToken(r, picked) {
   const url = onboardURL(r, location.origin);
   const sh = `curl -fsSL ${url} | sudo sh`;
   box.querySelector("[data-onboard-url]").textContent = url;
+  const qr = qrSVG(url, "The onboarding link, as a QR code");
+  if (qr) box.querySelector("[data-onboard-qr]").append(qr);
   box.querySelector("[data-onboard-sh]").textContent = sh;
   box.querySelector("[data-onboard-ps]").textContent = `irm ${url}/install.ps1 | iex`;
   box.querySelector("[data-copy-url]").dataset.copy = url;

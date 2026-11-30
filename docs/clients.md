@@ -55,7 +55,8 @@ What the server sends otherwise is data: which roles, which release, and for
    GitHub release has them), checked the same way.
 
 2. Under **Fleet → Clients**, an admin adds the machine with its roles. The page
-   shows a one-time **onboarding link**, good for a day, and the commands to use it.
+   shows a one-time **onboarding link**, good for a day, the commands to use it,
+   and the link as a QR code, for a phone to carry it to a machine with a browser.
 
 3. On the machine, one command:
 

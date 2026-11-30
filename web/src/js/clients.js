@@ -91,6 +91,7 @@ export function issuedHTML(r, origin, roleList) {
     <p>Shown once, and good until ${esc(stamp(r.expires))}. Open this link on the machine for its installer, or run one of the commands below there. Either way it installs <code>netgraph-client</code> from the release this server offers, enrolls it, and runs it as a service with the roles you ticked.</p>
     <pre class="mono" data-onboard-url></pre>
     <div class="actions"><button type="button" data-copy="" data-copy-url>Copy link</button></div>
+    <div class="qr-box" data-onboard-qr></div>
     <p>Linux or macOS (systemd, OpenRC, OpenWrt or launchd):</p>
     <pre class="mono" data-onboard-sh></pre>
     <div class="actions"><button type="button" data-copy="" data-copy-sh>Copy</button></div>
