@@ -69,10 +69,13 @@ button.toggle[aria-pressed="true"] { background: var(--ok); color: var(--bg); bo
 .window input[type="datetime-local"] { width: 12.5rem; font-size: 0.8rem; padding-left: 0.35rem; padding-right: 0.2rem; font-variant-numeric: tabular-nums; }
 .arrow { color: var(--fg-2); }
 .presets { display: inline-flex; }
-.presets button { border-radius: 0; margin-left: -1px; }
+.presets button { border-radius: 0; margin-left: -1px; padding-left: 7px; padding-right: 7px; }
 .presets button:first-child { border-radius: 6px 0 0 6px; }
 .presets button:last-child { border-radius: 0 6px 6px 0; }
 .presets button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.presets select { border-radius: 0 6px 6px 0; margin-left: -1px; padding-left: 6px; padding-right: 4px; }
+.presets select.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.presets button:nth-last-child(2) { border-radius: 0; }
 .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .search { position: relative; }
 .search input { width: 11rem; }
@@ -86,6 +89,8 @@ button.toggle[aria-pressed="true"] { background: var(--ok); color: var(--bg); bo
 
 .timeline { padding: 6px 16px 0; }
 #spark { width: 100%; height: 56px; display: block; cursor: crosshair; background: var(--bg-2); border-radius: 6px; }
+#overview { width: 100%; height: 16px; display: block; margin-top: 3px; cursor: grab; background: var(--bg-2); border-radius: 4px; }
+#overview:active { cursor: grabbing; }
 .timeline-meta { display: flex; justify-content: space-between; color: var(--fg-2); font-size: 12px; padding: 2px 2px 0; }
 
 .filters { display: flex; gap: 16px; align-items: center; padding: 8px 16px; flex-wrap: wrap; }

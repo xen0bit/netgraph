@@ -233,7 +233,7 @@ alice-iphone  (Apple · 192.168.1.23)
 | `[` `]` | shift the window back / forward by half its length |
 | `{` `}` | shift by its whole length |
 | `-` `+` | zoom out / in |
-| `t` | cycle 15m, 1h, 6h, 24h, 7d ending now |
+| `t` | cycle 15m, 1h, 6h, 24h, 7d, 30d, 90d ending now |
 | `n` | end the window now |
 | `l` | live: follow now, refreshing every 5 s |
 | `/` | filter: `device:alice-* domain:*.example.com ip:10.0.0.0/8 port:443 dir:in proto:udp app:quic -app:dns` (a bare word is a domain, `-` leaves a term out; [all terms](#choosing-a-window)) |
@@ -334,9 +334,12 @@ Incidents, Insights, What-if), **Wi-Fi** and **Settings** (General, Sensors).
   other than the router, "upstream" and "here" mean less. Ask answers "why is it slow?" from this.
 - **Settings:** theme, saved views, the commands to add a sensor to this server, what this
   browser remembers, and what the server holds.
-- **Window:** pick presets, type times, shift with ◀ ▶ or `[` `]`, or drag
-  across the traffic timeline to zoom into a slice. **Live** follows now
-  and refreshes as sensors deliver.
+- **Window:** pick presets (15 minutes to 90 days, or **All** the server
+  holds), type times, shift with ◀ ▶ or `[` `]`, or drag across the traffic
+  timeline to zoom into a slice. The thin strip under it is everything held,
+  with the window marked: click or drag on it to move the window there.
+  **Live** follows now and refreshes as sensors deliver. Past raw retention
+  (14 days by default), a window is answered from hourly rollups.
 - **Filter:** the same syntax as the TUI. Press `/` and it suggests keys, values
   and devices; each term becomes a chip you can remove. **Save view** keeps the
   view, filter, map options and window length in this browser, under Saved views

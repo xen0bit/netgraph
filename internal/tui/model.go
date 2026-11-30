@@ -34,7 +34,7 @@ const (
 var tabNames = [numTabs]string{"Summary", "Devices", "Flows", "DNS", "Facts", "Graph", "Destinations"}
 
 // presets are the window lengths 't' cycles through.
-var presets = []time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour, 7 * 24 * time.Hour}
+var presets = []time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour, 7 * 24 * time.Hour, 30 * 24 * time.Hour, 90 * 24 * time.Hour}
 
 // liveEvery is how often live mode refreshes.
 var liveEvery = 5 * time.Second

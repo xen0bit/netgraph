@@ -353,6 +353,20 @@ function renderWindow() {
   $("#live").setAttribute("aria-pressed", String(state.live));
   $("#refresh").hidden = state.live;
   for (const b of $$(".presets button")) b.classList.toggle("on", parseSpan(b.dataset.span) === state.span);
+  // The longer ones say which they are, or offer themselves again.
+  const more = $("#span-more");
+  if (more) {
+    const pick = ["30d", "90d"].find((v) => parseSpan(v) === state.span) || (dataRange?.first_ms && Math.abs(state.span - (state.to - dataRange.first_ms)) < units.m ? "all" : "");
+    more.value = pick;
+    more.classList.toggle("on", !!pick);
+  }
+}
+
+// presetSpan is a preset's length; "all" is everything held, up to now.
+function presetSpan(p) {
+  if (p !== "all") return parseSpan(p);
+  const first = dataRange?.first_ms;
+  return first ? Math.max(units.h, Date.now() - first) : 90 * units.d;
 }
 
 function setWindow(to, span, { live = false } = {}) {
@@ -402,6 +416,7 @@ async function refresh() {
     if (state.tab === "graph" && state.graph) diagram.applyMarks((g) => markGraph(g, report));
   })();
   const spark = track(api("timeseries", { step })).catch(() => null).then((s) => { if (seq === refreshSeq) renderSpark(s); });
+  loadRange().then(() => renderOverview());
   // An empty view offers a way to the data, so it needs to know where that is.
   const view = loadRange().then(() => (seq === refreshSeq ? renderTab(seq) : null));
   await Promise.all([headline, spark, view, state.rec.on ? renderRail(seq) : null]);
@@ -1192,6 +1207,96 @@ function renderSpark(s) {
   const end = stamp(state.to);
   g.fillText(end, W - g.measureText(end).width - 4, 12);
   $("#spark-label").textContent = `peak ${bytes(peak)} per ${fmtSpan(s.step)} · ${s.precision}`;
+}
+
+// --- the overview: everything held ----------------------------------------------
+
+// The overview is a thin strip of all the data the server holds, with the
+// window marked on it: where a 7-day window sits in three months, and a way to
+// get anywhere in them. Its traffic is fetched once an hour, unfiltered.
+let overview = { key: "", series: null };
+
+function overviewSpan() {
+  const now = Date.now();
+  const first = Math.min(dataRange?.first_ms || now - units.d, state.to - state.span);
+  return { from: first, to: Math.max(now, state.to) };
+}
+
+async function renderOverview() {
+  const c = $("#overview");
+  if (!c || !c.clientWidth) return;
+  const { from, to } = overviewSpan();
+  const key = `${from}|${Math.floor(to / units.h)}`;
+  if (overview.key !== key) {
+    overview.key = key;
+    // About one bar for every 3 pixels, in whole minutes.
+    const step = Math.max(units.m, Math.ceil((to - from) / Math.max(30, c.clientWidth / 3) / units.m) * units.m);
+    overview.series = await api("timeseries", new URLSearchParams({ from, to, step: `${step / 1000}s` })).catch(() => null);
+  }
+  drawOverview();
+}
+
+function drawOverview() {
+  const c = $("#overview");
+  if (!c || !c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1;
+  c.width = c.clientWidth * dpr;
+  c.height = c.clientHeight * dpr;
+  const g = c.getContext("2d");
+  g.scale(dpr, dpr);
+  const W = c.clientWidth, H = c.clientHeight;
+  g.clearRect(0, 0, W, H);
+  const { from, to } = overviewSpan();
+  const x = (t) => ((t - from) / (to - from)) * W;
+  const css = getComputedStyle(document.documentElement);
+  const s = overview.series;
+  if (s?.buckets?.length) {
+    const peak = Math.max(1, ...s.buckets.map((b) => b.bytes_in + b.bytes_out));
+    g.fillStyle = css.getPropertyValue("--fg-2").trim() || "#888";
+    g.globalAlpha = 0.45;
+    for (const b of s.buckets) {
+      const v = b.bytes_in + b.bytes_out;
+      if (!v) continue;
+      // A square root, so a quiet week still shows beside a busy day.
+      const h = Math.max(1, Math.sqrt(v / peak) * (H - 2));
+      g.fillRect(x(b.ts), H - h, Math.max(x(b.ts + s.step) - x(b.ts) - 0.5, 1), h);
+    }
+    g.globalAlpha = 1;
+  }
+  // The window, at least a few pixels wide so a short one can be found.
+  const a = x(state.to - state.span), b = x(state.to);
+  const w = Math.max(b - a, 4);
+  const left = Math.max(0, Math.min(a, W - w));
+  g.fillStyle = "rgba(37, 99, 235, .25)";
+  g.fillRect(left, 0, w, H);
+  g.strokeStyle = css.getPropertyValue("--accent").trim() || "#2563eb";
+  g.lineWidth = 1.5;
+  g.strokeRect(left + 0.75, 0.75, w - 1.5, H - 1.5);
+}
+
+// Click or drag on the overview to move the window there, keeping its length.
+function overviewDrag() {
+  const c = $("#overview");
+  let dragging = false;
+  const moveTo = (e, commit) => {
+    const { from, to } = overviewSpan();
+    const r = c.getBoundingClientRect();
+    const at = from + ((e.clientX - r.left) / r.width) * (to - from);
+    const end = Math.min(Date.now(), Math.max(from + state.span, at + state.span / 2));
+    if (commit) setWindow(end, state.span);
+    else { state.to = end; drawOverview(); }
+  };
+  c.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    try { c.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+    moveTo(e, false);
+  });
+  c.addEventListener("pointermove", (e) => { if (dragging) moveTo(e, false); });
+  c.addEventListener("pointerup", (e) => {
+    if (!dragging) return;
+    dragging = false;
+    moveTo(e, true);
+  });
 }
 
 function brush() {
@@ -2969,7 +3074,9 @@ function recView() {
   if (v && state.to >= v.from && state.to <= v.to) return v;
   const first = dataRange?.first_ms || now - units.d;
   const to = Math.max(now, state.to);
-  const from = Math.min(state.to - state.rec.lookback, Math.max(first, state.to - 6 * units.h));
+  // The track shows the window, or six hours if it's shorter: a person who
+  // looked at a week wants to scrub through the week.
+  const from = Math.min(state.to - state.rec.lookback, Math.max(first, state.to - Math.max(6 * units.h, state.span)));
   state.rec.view = { from, to };
   return state.rec.view;
 }
@@ -3237,7 +3344,7 @@ function zoomTimeline(e) {
   const at = v.from + ((e.clientX - r.left) / r.width) * (v.to - v.from);
   const k = Math.exp(e.deltaY * 0.002);
   const now = Date.now();
-  const floor = Math.min(dataRange?.first_ms || now - 30 * units.d, state.to);
+  const floor = Math.min(dataRange?.first_ms || now - 90 * units.d, state.to);
   const span = Math.min(Math.max((v.to - v.from) * k, Math.max(10 * units.m, state.rec.lookback * 2)), Math.max(now, state.to) - floor);
   let from = at - ((at - v.from) / (v.to - v.from)) * span;
   from = Math.max(floor, Math.min(from, state.to));
@@ -3816,7 +3923,8 @@ function init() {
   };
   $("#rec-rail").onchange = () => refresh();
   // The speed is read as it plays.
-  for (const b of $$(".presets button")) b.onclick = () => setWindow(Date.now(), parseSpan(b.dataset.span), { live: state.live });
+  for (const b of $$(".presets button")) b.onclick = () => setWindow(Date.now(), presetSpan(b.dataset.span), { live: state.live });
+  $("#span-more").onchange = () => { const v = $("#span-more").value; if (v) setWindow(Date.now(), presetSpan(v), { live: state.live }); };
   const fromTo = () => {
     const f = new Date($("#from").value).getTime(), t = new Date($("#to").value).getTime();
     if (f < t) setWindow(t, t - f);
@@ -3997,7 +4105,8 @@ function init() {
     else if (k >= "1" && Number(k) <= $$(".tabs button").length) selectArea($$(".tabs button")[Number(k) - 1].dataset.area);
   });
   brush();
-  addEventListener("resize", () => renderSpark(series));
+  overviewDrag();
+  addEventListener("resize", () => { renderSpark(series); drawOverview(); });
   // A pasted or edited link changes only the hash: follow it.
   addEventListener("hashchange", () => {
     if (location.hash.slice(1) === lastHash) return;
