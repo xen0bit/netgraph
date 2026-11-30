@@ -74,7 +74,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "version", "-version", "--version":
-		fmt.Println("netgraph-edge", buildinfo.Version)
+		fmt.Println(buildinfo.String("netgraph-edge"))
 	case "-h", "-help", "--help", "help":
 		usage()
 	default:

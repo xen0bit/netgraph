@@ -78,3 +78,29 @@ func TestEdgeEnrollmentAndConfigVersions(t *testing.T) {
 		t.Fatalf("a deleted edge still has a config: %v", err)
 	}
 }
+
+// An enrollment token left lying about stops working after a day.
+func TestEdgeEnrollmentExpires(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ng.db"), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if err := st.IssueEdgeEnrollment(ctx, "branch-1", []byte("tok")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.w.Exec(`UPDATE edges SET enroll_expires = 1 WHERE name = 'branch-1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnrollEdge(ctx, "branch-1", []byte("tok"), []byte("sec")); !errors.Is(err, ErrNoEdge) {
+		t.Fatalf("an expired token enrolled: %v", err)
+	}
+	// Issuing again starts a new day.
+	if err := st.IssueEdgeEnrollment(ctx, "branch-1", []byte("tok2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnrollEdge(ctx, "branch-1", []byte("tok2"), []byte("sec")); err != nil {
+		t.Fatal(err)
+	}
+}

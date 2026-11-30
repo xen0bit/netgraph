@@ -38,19 +38,25 @@ func msTime(v sql.NullInt64) *time.Time {
 // may now enroll once with the token whose hash this is. Re-issuing revokes
 // the credential the edge already had, so a lost or stolen edge is cut off by
 // enrolling its replacement.
+//
+// The token is good for EnrollTTL.
 func (s *Store) IssueEdgeEnrollment(ctx context.Context, name string, tokenHash []byte) error {
-	now := time.Now().UnixMilli()
-	_, err := s.w.ExecContext(ctx, `INSERT INTO edges (name, created, enroll_hash) VALUES (?, ?, ?)
-		ON CONFLICT (name) DO UPDATE SET enroll_hash = excluded.enroll_hash, secret_hash = NULL, enrolled = NULL`,
-		name, now, tokenHash)
+	now := time.Now()
+	_, err := s.w.ExecContext(ctx, `INSERT INTO edges (name, created, enroll_hash, enroll_expires) VALUES (?, ?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET enroll_hash = excluded.enroll_hash, enroll_expires = excluded.enroll_expires, secret_hash = NULL, enrolled = NULL`,
+		name, now.UnixMilli(), tokenHash, now.Add(EnrollTTL).UnixMilli())
 	return err
 }
+
+// EnrollTTL is how long an enrollment token can be spent.
+const EnrollTTL = 24 * time.Hour
 
 // EnrollEdge spends the enrollment token whose hash is tokenHash and records
 // the hash of the credential the edge will use from now on.
 func (s *Store) EnrollEdge(ctx context.Context, name string, tokenHash, secretHash []byte) error {
 	res, err := s.w.ExecContext(ctx, `UPDATE edges SET secret_hash = ?, enroll_hash = NULL, enrolled = ?
-		WHERE name = ? AND enroll_hash IS NOT NULL AND enroll_hash = ?`, secretHash, time.Now().UnixMilli(), name, tokenHash)
+		WHERE name = ? AND enroll_hash IS NOT NULL AND enroll_hash = ? AND (enroll_expires IS NULL OR enroll_expires > ?)`,
+		secretHash, time.Now().UnixMilli(), name, tokenHash, time.Now().UnixMilli())
 	if err != nil {
 		return err
 	}

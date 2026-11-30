@@ -52,7 +52,7 @@ netgraph edge keygen -out /etc/netgraph/edge.key      # prints the public key
 netgraph serve … -edge-key-file /etc/netgraph/edge.key
 ```
 
-For each edge, an admin issues an enrollment token and writes its listeners:
+For each edge, an admin issues an enrollment token, good for a day, and writes its listeners:
 
 ```sh
 curl -X POST -H "Authorization: Bearer $ADMIN" https://netgraph.example:8443/api/v1/edges/branch-1/enrollment
