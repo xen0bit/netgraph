@@ -71,6 +71,25 @@ What the server sends otherwise is data: which roles, which release, and for
    `NETGRAPH_CLIENT_ROLES=sensor` and `NETGRAPH_CLIENT_SENSOR_FLAGS=-iface
    br-lan`, the environment's names for `-roles` and `-sensor-flags`.
 
+### In a container
+
+`ghcr.io/xen0bit/netgraph-client` is the loader alone. Roles still come from
+the server's signed release, so the image changes only when the loader does.
+It doesn't update itself: pull a new tag instead. Given the server and the token in its environment, its
+first start enrolls, and later starts use the credential kept in its volume:
+
+```sh
+NETGRAPH_SERVER=https://netgraph.example:8443 NETGRAPH_ENROLL_TOKEN=… \
+NETGRAPH_CLIENT_ROLES=sensor,agent docker compose -f deploy/compose/client.yml up -d
+```
+
+`deploy/compose/client.yml` lists what each role needs from the host (its
+network and PIDs, capabilities, `/dev/net/tun`), so you can drop what the roles
+you allow don't use. `netgraph-client run` does the same outside a container:
+with `NETGRAPH_SERVER` and `NETGRAPH_ENROLL_TOKEN` set (and
+`NETGRAPH_CLIENT_NAME`, if the machine was added under another name than its
+hostname), a machine that isn't enrolled enrolls first.
+
 Clients need authentication: a server under `-no-auth` refuses to enroll any.
 Behind a private CA, give `enroll` the `-ca-file`; `run` uses the one it kept.
 

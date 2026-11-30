@@ -23,3 +23,15 @@ ARG TARGETPLATFORM
 RUN apk add --no-cache nftables
 COPY $TARGETPLATFORM/netgraph-agent /usr/bin/netgraph-agent
 ENTRYPOINT ["/usr/bin/netgraph-agent"]
+
+# The loader: see deploy/Dockerfile and deploy/compose/client.yml.
+FROM debian:bookworm-slim AS client
+ARG TARGETPLATFORM
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends iproute2 iptables nftables procps ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY $TARGETPLATFORM/netgraph-client /usr/bin/netgraph-client
+ENV NETGRAPH_CLIENT_SELF_UPDATE=false
+VOLUME /var/lib/netgraph-client
+ENTRYPOINT ["/usr/bin/netgraph-client"]
+CMD ["run"]

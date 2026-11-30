@@ -249,3 +249,41 @@ func TestABadReleaseIsRolledBack(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// A machine given the server and a token in its environment enrolls on its
+// first run, as a container does; once enrolled it ignores them, since the
+// token is spent.
+func TestRunEnrollsFromItsEnvironment(t *testing.T) {
+	work := t.TempDir()
+	st, err := store.Open(filepath.Join(work, "ng.db"), store.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := httptest.NewServer(api.New(api.Config{Store: st, IngestToken: "ingest", ReadToken: "read", AdminToken: "admin"}))
+	defer srv.Close()
+	if err := st.IssueClientEnrollment(context.Background(), "nas", []string{"agent"}, sha256Sum("tok")); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(work, "state")
+	if err := enrollFromEnv(dir); err != nil {
+		t.Fatalf("with nothing in the environment: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, stateFile)); !os.IsNotExist(err) {
+		t.Fatal("enrolled with nothing to enroll with")
+	}
+	t.Setenv("NETGRAPH_SERVER", srv.URL)
+	t.Setenv("NETGRAPH_ENROLL_TOKEN", "tok")
+	t.Setenv("NETGRAPH_CLIENT_NAME", "nas")
+	if err := enrollFromEnv(dir); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadState(dir)
+	if err != nil || s.Name != "nas" || s.Credential == "" {
+		t.Fatalf("state %+v, %v", s, err)
+	}
+	// Spent: a second start doesn't try it again.
+	if err := enrollFromEnv(dir); err != nil {
+		t.Fatalf("enrolled again: %v", err)
+	}
+}
