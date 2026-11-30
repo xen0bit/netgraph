@@ -1,0 +1,260 @@
+#!/bin/sh
+# netgraph-client installer for {{.Client}}, from {{.Server}}.
+#
+# This script is a fixed template built into the netgraph server; only the
+# values below were filled in. Read it before you run it:
+#   curl -fsSL {{.Server}}/e/{{.Token}}/install.sh -o install.sh
+#
+# It downloads netgraph-client from the release the server offers, checks it
+# against the SHA-256 the release's signed manifest gives, enrolls this machine
+# with a one-time token, and installs a service that runs netgraph-client
+# within the roles below. From then on netgraph-client runs only binaries the
+# netgraph release key signed.
+#
+# Set NETGRAPH_CLIENT_ROLES to allow fewer roles than these, NETGRAPH_CA_FILE
+# for a server with a private CA, NETGRAPH_SERVER to reach the server by
+# another URL. Under sudo, pass them with: sudo env NAME=value sh
+set -eu
+
+SERVER=${NETGRAPH_SERVER:-'{{.Server}}'}
+TOKEN='{{.Token}}'
+NAME='{{.Client}}'
+ROLES=${NETGRAPH_CLIENT_ROLES:-'{{.RolesCSV}}'}
+CA=${NETGRAPH_CA_FILE:-}
+
+say() { printf 'netgraph: %s\n' "$*" >&2; }
+die() { say "$*"; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "run this as root (curl -fsSL ... | sudo sh)"
+
+fetch() { # url file
+	if command -v curl >/dev/null 2>&1; then
+		if [ -n "$CA" ]; then curl -fsSL --cacert "$CA" -o "$2" "$1"; else curl -fsSL -o "$2" "$1"; fi
+	elif command -v wget >/dev/null 2>&1; then
+		if [ -n "$CA" ]; then wget -q --ca-certificate="$CA" -O "$2" "$1"; else wget -q -O "$2" "$1"; fi
+	else
+		die "neither curl nor wget is installed"
+	fi
+}
+
+sha256() {
+	if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+	elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+	elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 -r "$1" | cut -d' ' -f1
+	else die "no sha256sum, shasum or openssl to check the download with"
+	fi
+}
+
+# The byte order of this machine's own binaries, for MIPS.
+endian() {
+	e=$(dd if=/bin/sh bs=1 skip=5 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+	if [ "$e" = 02 ]; then echo big; else echo little; fi
+}
+
+os=$(uname -s | tr 'A-Z' 'a-z')
+arm=""
+case "$(uname -m)" in
+	x86_64 | amd64) arch=amd64 ;;
+	aarch64 | arm64) arch=arm64 ;;
+	armv7* | armv8l) arch=arm arm=7 ;;
+	armv6*) arch=arm arm=6 ;;
+	armv5* | arm) arch=arm arm=5 ;;
+	i386 | i486 | i586 | i686) arch=386 ;;
+	mips) if [ "$(endian)" = big ]; then arch=mips; else arch=mipsle; fi ;;
+	mips64) if [ "$(endian)" = big ]; then arch=mips64; else arch=mips64le; fi ;;
+	riscv64) arch=riscv64 ;;
+	ppc64le) arch=ppc64le ;;
+	*) die "no netgraph-client build for $(uname -m)" ;;
+esac
+case "$os" in linux | darwin) ;; *) die "no installer for $os here: see the onboarding page" ;; esac
+
+# Where it goes: somewhere the client can update itself in.
+init=none
+if [ "$os" = darwin ]; then
+	bindir=/usr/local/libexec/netgraph-client
+	state="/Library/Application Support/netgraph-client"
+	init=launchd
+elif [ -f /etc/openwrt_release ]; then
+	bindir=/usr/lib/netgraph-client
+	state=/etc/netgraph-client # /var is memory on OpenWrt
+	init=procd
+else
+	bindir=/var/lib/netgraph-client/bin
+	state=/var/lib/netgraph-client
+	if [ -d /run/systemd/system ]; then
+		init=systemd
+	elif command -v openrc-run >/dev/null 2>&1; then
+		init=openrc
+	fi
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+say "finding netgraph-client for $os/$arch${arm:+v$arm}"
+fetch "$SERVER/e/$TOKEN/client?os=$os&arch=$arch&arm=$arm" "$tmp/client" ||
+	die "the server has no netgraph-client for this machine, or the link is spent or past its day"
+read -r file want <"$tmp/client"
+case "$file" in netgraph-client_*.tar.gz) ;; *) die "unexpected archive name: $file" ;; esac
+fetch "$SERVER/e/$TOKEN/dist/$file" "$tmp/$file"
+got=$(sha256 "$tmp/$file")
+[ "$got" = "$want" ] || die "$file doesn't match the release's SHA-256: not installing it"
+tar -xzf "$tmp/$file" -C "$tmp" netgraph-client
+"$tmp/netgraph-client" version >/dev/null || die "the downloaded netgraph-client doesn't run here"
+
+say "installing into $bindir"
+mkdir -p "$bindir" /etc/netgraph
+chmod 0755 "$bindir"
+mv -f "$tmp/netgraph-client" "$bindir/netgraph-client"
+chmod 0755 "$bindir/netgraph-client"
+if [ "$init" = procd ]; then
+	ln -sf "$bindir/netgraph-client" /usr/bin/netgraph-client
+elif mkdir -p /usr/local/bin 2>/dev/null; then
+	ln -sf "$bindir/netgraph-client" /usr/local/bin/netgraph-client
+fi
+mkdir -p "$state"
+chmod 0700 "$state"
+
+cafile=""
+if [ -n "$CA" ]; then
+	cp "$CA" /etc/netgraph/ca.pem
+	cafile=/etc/netgraph/ca.pem
+fi
+
+say "enrolling as $NAME"
+if [ -n "$cafile" ]; then
+	NETGRAPH_ENROLL_TOKEN=$TOKEN "$bindir/netgraph-client" enroll -server "$SERVER" -name "$NAME" -state-dir "$state" -ca-file "$cafile"
+else
+	NETGRAPH_ENROLL_TOKEN=$TOKEN "$bindir/netgraph-client" enroll -server "$SERVER" -name "$NAME" -state-dir "$state"
+fi
+
+conf=/etc/netgraph/client.conf
+if [ -f "$conf" ]; then
+	cp "$conf" "$conf.bak"
+	say "kept the previous $conf as $conf.bak"
+fi
+{
+	echo "# netgraph-client run's settings, written by the onboarding installer."
+	echo "# The roles this machine allows: the server may ask for fewer, never more."
+	echo "NETGRAPH_CLIENT_ROLES=$ROLES"
+	echo "NETGRAPH_CLIENT_STATE_DIR=$state"
+	echo "# Extra flags for a role's binary, one variable a role:"
+	echo "#NETGRAPH_CLIENT_SENSOR_FLAGS=-iface br-lan"
+	echo "#NETGRAPH_CLIENT_AGENT_FLAGS="
+	echo "#NETGRAPH_CLIENT_EDGE_FLAGS="
+	echo "#NETGRAPH_CLIENT_VPN_FLAGS="
+	if [ "$init" = procd ] && [ -e /sys/class/net/br-lan ]; then
+		echo "NETGRAPH_IFACE=br-lan"
+	fi
+} >"$conf"
+chmod 0644 "$conf"
+
+# Everything but systemd starts it through this, which reads the settings.
+cat >"$bindir/run.sh" <<EOF
+#!/bin/sh
+set -a
+. $conf
+set +a
+exec "$bindir/netgraph-client" run
+EOF
+chmod 0755 "$bindir/run.sh"
+
+case "$init" in
+systemd)
+	cat >/etc/systemd/system/netgraph-client.service <<EOF
+[Unit]
+Description=netgraph client (runs what the netgraph server asks of this machine, within its roles)
+Documentation=https://github.com/xen0bit/netgraph/blob/main/docs/clients.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+EnvironmentFile=$conf
+ExecStart=$bindir/netgraph-client run
+Restart=always
+RestartSec=5s
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_BPF CAP_PERFMON
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+StateDirectory=netgraph-client
+StateDirectoryMode=0700
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload
+	systemctl enable netgraph-client >/dev/null 2>&1 || true
+	systemctl restart netgraph-client || say "couldn't start the service: systemctl start netgraph-client"
+	say "running: systemctl status netgraph-client"
+	;;
+openrc)
+	cat >/etc/init.d/netgraph-client <<EOF
+#!/sbin/openrc-run
+name="netgraph-client"
+description="runs what the netgraph server asks of this machine, within its roles"
+command="$bindir/run.sh"
+supervisor=supervise-daemon
+respawn_delay=5
+output_log=/var/log/netgraph-client.log
+error_log=/var/log/netgraph-client.log
+depend() {
+	need net
+}
+EOF
+	chmod 0755 /etc/init.d/netgraph-client
+	rc-update add netgraph-client default >/dev/null || true
+	rc-service netgraph-client restart || say "couldn't start the service: rc-service netgraph-client start"
+	say "running: rc-service netgraph-client status"
+	;;
+procd)
+	cat >/etc/init.d/netgraph-client <<EOF
+#!/bin/sh /etc/rc.common
+USE_PROCD=1
+START=95
+STOP=10
+
+start_service() {
+	procd_open_instance
+	procd_set_param command $bindir/run.sh
+	procd_set_param respawn 3600 5 0
+	procd_set_param stderr 1
+	procd_close_instance
+}
+EOF
+	chmod 0755 /etc/init.d/netgraph-client
+	/etc/init.d/netgraph-client enable || true
+	/etc/init.d/netgraph-client restart || say "couldn't start the service: /etc/init.d/netgraph-client start"
+	say "running: logread -e netgraph-client"
+	;;
+launchd)
+	plist=/Library/LaunchDaemons/xyz.netgraph.client.plist
+	cat >"$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>xyz.netgraph.client</string>
+	<key>ProgramArguments</key><array><string>/bin/sh</string><string>$bindir/run.sh</string></array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>StandardErrorPath</key><string>/var/log/netgraph-client.log</string>
+</dict>
+</plist>
+EOF
+	launchctl bootout system "$plist" >/dev/null 2>&1 || true
+	launchctl bootstrap system "$plist" || say "couldn't start the service: launchctl bootstrap system $plist"
+	say "running: tail -f /var/log/netgraph-client.log"
+	;;
+*)
+	say "no service manager found: start it with $bindir/run.sh"
+	;;
+esac
+say "done: $NAME shows under Fleet → Clients"

@@ -11,10 +11,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,7 +36,10 @@ func main() {
 	case "enroll":
 		err = runEnroll(os.Args[2:])
 	case "run":
-		err = runRun(os.Args[2:])
+		var service bool
+		if service, err = runService(os.Args[2:]); !service {
+			err = runRun(os.Args[2:])
+		}
 	case "version", "-version", "--version":
 		fmt.Println(buildinfo.String("netgraph-client"))
 	case "-h", "-help", "--help", "help":
@@ -57,7 +62,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `usage: netgraph-client <command> [flags]
 
 commands:
-  enroll   spend a one-time token from the server for this machine's credential
+  enroll   spend a one-time token, or onboarding URL, for this machine's credential
   run      run what the server asks of this machine, within -roles
   version  print the version
 
@@ -73,13 +78,57 @@ func runEnroll(args []string) error {
 	name := fs.String("name", hostname(), "this machine's name, as the server enrolled it")
 	token := fs.String("token", "", "the one-time enrollment token (or -token-file, or $NETGRAPH_ENROLL_TOKEN)")
 	tokenFile := fs.String("token-file", "", "a file holding the enrollment token")
-	stateDir := fs.String("state-dir", defaultStateDir(), "where the credential is kept (mode 0700)")
+	stateDir := fs.String("state-dir", envOr("NETGRAPH_CLIENT_STATE_DIR", defaultStateDir()), "where the credential is kept (mode 0700)")
 	caFile := fs.String("ca-file", "", "PEM CA bundle to verify the server's certificate")
 	insecure := fs.Bool("insecure-skip-verify", false, "don't verify the server's certificate (testing only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	// enroll <url> [flags]: flags may follow the URL.
+	onboard := ""
+	if fs.NArg() > 0 {
+		onboard = fs.Arg(0)
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return err
+		}
+	}
 	tok := strings.TrimSpace(*token)
+	if fs.NArg() > 0 {
+		return errors.New("enroll takes one onboarding URL, or none with -server and -token")
+	}
+	if onboard != "" {
+		// The onboarding URL a person was given: the server, the token, and
+		// the name the machine was added under.
+		base, t, err := parseOnboardURL(onboard)
+		if err != nil {
+			return err
+		}
+		if *server == "" {
+			*server = base
+		}
+		if tok == "" {
+			tok = t
+		}
+		named := false
+		fs.Visit(func(f *flag.Flag) { named = named || f.Name == "name" })
+		if !named {
+			c, err := newConn(*server, *caFile, *insecure)
+			if err != nil {
+				return err
+			}
+			b, err := c.do(context.Background(), "GET", "/e/"+tok+"/enrollment", "", nil, 4096)
+			if err != nil {
+				return fmt.Errorf("reading the onboarding URL (spent, or past its day?): %w", err)
+			}
+			var info struct {
+				Client string `json:"client"`
+			}
+			if err := json.Unmarshal(b, &info); err != nil || info.Client == "" {
+				return errors.New("the onboarding URL didn't name this machine")
+			}
+			*name = info.Client
+		}
+	}
 	if tok == "" && *tokenFile != "" {
 		b, err := os.ReadFile(*tokenFile)
 		if err != nil {
@@ -110,8 +159,14 @@ func runEnroll(args []string) error {
 }
 
 func runRun(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runRunCtx(ctx, args)
+}
+
+func runRunCtx(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	stateDir := fs.String("state-dir", defaultStateDir(), "where enroll kept the credential")
+	stateDir := fs.String("state-dir", envOr("NETGRAPH_CLIENT_STATE_DIR", defaultStateDir()), "where enroll kept the credential")
 	roles := fs.String("roles", os.Getenv("NETGRAPH_CLIENT_ROLES"), "the roles this machine allows: sensor, agent, edge, vpn (comma-separated). The server may ask for fewer, never more; $NETGRAPH_CLIENT_ROLES")
 	logLevel := fs.String("log-level", "info", "debug, info, warn or error")
 	selfUpd := fs.Bool("self-update", envBool("NETGRAPH_CLIENT_SELF_UPDATE", true), "update this client itself to the release the server offers, when it's newer and signed; off for a package's or an image's install, which update with it; $NETGRAPH_CLIENT_SELF_UPDATE")
@@ -144,8 +199,6 @@ func runRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	c, err := newConn(st.Server, st.CAFile, st.Insecure)
 	if err != nil {
 		return err
@@ -181,6 +234,31 @@ func enrollFromEnv(stateDir string) error {
 		args = append(args, "-ca-file", ca)
 	}
 	return runEnroll(args)
+}
+
+// parseOnboardURL splits https://server[/prefix]/e/<token> into the
+// server's URL and the token.
+func parseOnboardURL(raw string) (string, string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", "", fmt.Errorf("%q isn't an onboarding URL (https://server/e/<token>)", raw)
+	}
+	i := strings.LastIndex(u.Path, "/e/")
+	tok := ""
+	if i >= 0 {
+		tok, _, _ = strings.Cut(u.Path[i+3:], "/")
+	}
+	if tok == "" {
+		return "", "", fmt.Errorf("%q isn't an onboarding URL (https://server/e/<token>)", raw)
+	}
+	return u.Scheme + "://" + u.Host + u.Path[:i], tok, nil
+}
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
 }
 
 // envBool reads a true/false setting from the environment, or def.

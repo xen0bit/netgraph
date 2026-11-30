@@ -57,10 +57,12 @@ type Result struct {
 	Web     bool `json:"web"`     // the web UI's files or the API behind it
 	Lab     bool `json:"lab"`     // what test/lab exercises
 	EdgeLab bool `json:"edgelab"` // what test/edge exercises
-	BPF     bool `json:"bpf"`
-	Docker  bool `json:"docker"`
-	Release bool `json:"release"`
-	Vuln    bool `json:"vuln"`
+	// OnboardLab: what test/onboard exercises (the installers, the client).
+	OnboardLab bool `json:"onboardlab"`
+	BPF        bool `json:"bpf"`
+	Docker     bool `json:"docker"`
+	Release    bool `json:"release"`
+	Vuln       bool `json:"vuln"`
 
 	// Shards are the vpn/ interop shards to run; ["*"] means all of them.
 	Shards []string `json:"shards"`
@@ -239,6 +241,7 @@ func decide(changed []string, all bool, pkgs []pkg) Result {
 	r.Lab = all || r.Sensor || serverSide || hasPrefix(changed, "test/lab/", "deploy/", "internal/testutil/")
 	// The edge lab builds its clients from vpn/'s interop images.
 	r.EdgeLab = all || r.Edge || serverSide || hasPrefix(changed, "test/edge/", "deploy/", "vpn/tests/interop/")
+	r.OnboardLab = all || cmd("netgraph-client") || hasPrefix(changed, "internal/api/onboard", "internal/release/", "internal/dist/", "test/onboard/")
 	r.BPF = all || hasPrefix(changed, "internal/agent/linux/bpf/")
 	r.Docker = all || hasPrefix(changed, "deploy/", ".dockerignore", "vpn/Dockerfile")
 	r.Release = all || hasPrefix(changed, ".goreleaser.yaml", ".github/workflows/release.yml", "deploy/", "packaging/")
@@ -381,7 +384,7 @@ func writeOutputs(w io.Writer, r Result) {
 	for _, kv := range [][2]string{
 		{"all", b(r.All)}, {"go", b(r.Go)}, {"packages", pk}, {"vpn", vp},
 		{"sensor", b(r.Sensor)}, {"server", b(r.Server)}, {"edge", b(r.Edge)}, {"agent", b(r.Agent)},
-		{"web", b(r.Web)}, {"lab", b(r.Lab)}, {"edgelab", b(r.EdgeLab)}, {"bpf", b(r.BPF)},
+		{"web", b(r.Web)}, {"lab", b(r.Lab)}, {"edgelab", b(r.EdgeLab)}, {"onboardlab", b(r.OnboardLab)}, {"bpf", b(r.BPF)},
 		{"docker", b(r.Docker)}, {"release", b(r.Release)}, {"vuln", b(r.Vuln)}, {"shards", string(sh)},
 	} {
 		fmt.Fprintf(w, "%s=%s\n", kv[0], kv[1])

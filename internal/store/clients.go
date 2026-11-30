@@ -269,3 +269,23 @@ func (s *Store) SetClientVPN(ctx context.Context, name string, v *ClientVPN) err
 	}
 	return nil
 }
+
+// ClientEnrollment is the client awaiting enrollment with the token whose
+// hash this is, while it's good: what a one-time onboarding URL shows.
+// ErrNoClient otherwise.
+func (s *Store) ClientEnrollment(ctx context.Context, tokenHash []byte) (Client, error) {
+	var name string
+	err := s.r.QueryRowContext(ctx, `SELECT name FROM clients WHERE enroll_hash IS NOT NULL AND enroll_hash = ? AND enroll_expires > ?`,
+		tokenHash, time.Now().UnixMilli()).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Client{}, ErrNoClient
+	}
+	if err != nil {
+		return Client{}, err
+	}
+	c, err := s.Client(ctx, name)
+	if errors.Is(err, ErrNotFound) {
+		return Client{}, ErrNoClient
+	}
+	return c, err
+}

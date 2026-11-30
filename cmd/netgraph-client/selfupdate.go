@@ -123,9 +123,9 @@ func (s *supervisor) selfRollBack(r selfUpdate, why string) bool {
 	r.From, r.To, r.At, r.Boots = "", "", time.Time{}, 0
 	_ = r.save(s.state.Dir)
 	s.stopAll()
-	if err := reexec(exe); err != nil {
-		s.log.Error("restarting as the previous client", "err", err)
-	}
+	// On success reexec doesn't return, but under the Windows service
+	// manager it does, with the error that has the manager restart it.
+	s.restartErr = reexec(exe)
 	return true
 }
 

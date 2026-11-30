@@ -1,0 +1,90 @@
+# netgraph-client installer for {{.Client}}, from {{.Server}}.
+#
+# This script is a fixed template built into the netgraph server; only the
+# values below were filled in. Read it before you run it:
+#   irm {{.Server}}/e/{{.Token}}/install.ps1 -OutFile install.ps1
+#
+# It downloads netgraph-client from the release the server offers, checks it
+# against the SHA-256 the release's signed manifest gives, enrolls this machine
+# with a one-time token, and installs the netgraph-client service, which runs
+# within the roles below. From then on netgraph-client runs only binaries the
+# netgraph release key signed.
+#
+# Run it from an elevated PowerShell. Set $env:NETGRAPH_CLIENT_ROLES first to
+# allow fewer roles than these.
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$Server = '{{.Server}}'
+if ($env:NETGRAPH_SERVER) { $Server = $env:NETGRAPH_SERVER }
+$Token = '{{.Token}}'
+$Name = '{{.Client}}'
+$Roles = '{{.RolesCSV}}'
+if ($env:NETGRAPH_CLIENT_ROLES) { $Roles = $env:NETGRAPH_CLIENT_ROLES }
+if ($Roles -notmatch '^[a-z,]+$') { throw "roles are names separated by commas: $Roles" }
+
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'run this from an elevated PowerShell (Run as administrator)'
+}
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+$arch = 'amd64'
+if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { $arch = 'arm64' }
+
+Write-Host "netgraph: finding netgraph-client for windows/$arch"
+$info = (Invoke-WebRequest -UseBasicParsing "$Server/e/$Token/client?os=windows&arch=$arch").Content
+if ($info -is [byte[]]) { $info = [Text.Encoding]::UTF8.GetString($info) }
+$file, $want = $info.Trim().Split(' ')
+if ($file -notmatch '^netgraph-client_[A-Za-z0-9._-]+\.zip$') { throw "unexpected archive name: $file" }
+
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('netgraph-' + [Guid]::NewGuid())
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {
+    $zip = Join-Path $tmp $file
+    Invoke-WebRequest -UseBasicParsing "$Server/e/$Token/dist/$file" -OutFile $zip
+    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower()
+    if ($got -ne $want.ToLower()) { throw "$file doesn't match the release's SHA-256: not installing it" }
+    Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
+
+    $dir = Join-Path $env:ProgramData 'netgraph-client'
+    $bin = Join-Path $dir 'bin'
+    $exe = Join-Path $bin 'netgraph-client.exe'
+    $service = 'netgraph-client'
+    $existing = Get-Service -Name $service -ErrorAction SilentlyContinue
+    if ($null -ne $existing) {
+        if ($existing.Status -ne 'Stopped') {
+            Stop-Service -Name $service -Force
+            $existing.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        }
+        & (Join-Path $env:SystemRoot 'System32\sc.exe') delete $service | Out-Null
+    }
+    New-Item -ItemType Directory -Path $bin -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $tmp 'netgraph-client.exe') -Destination $exe -Force
+    # Only Administrators and SYSTEM may change what the service runs, or
+    # read the credential next to it.
+    & icacls.exe $dir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
+
+    Write-Host "netgraph: enrolling as $Name"
+    $env:NETGRAPH_ENROLL_TOKEN = $Token
+    try {
+        & $exe enroll -server $Server -name $Name -state-dir $dir
+        if ($LASTEXITCODE -ne 0) { throw "enrolling failed ($LASTEXITCODE)" }
+    } finally {
+        Remove-Item Env:NETGRAPH_ENROLL_TOKEN
+    }
+
+    # One string for New-Service: Windows PowerShell 5.1 breaks quoted
+    # arguments handed to sc.exe apart.
+    $command = '"' + $exe + '" run -roles ' + $Roles + ' -state-dir "' + $dir + '"'
+    New-Service -Name $service -BinaryPathName $command -DisplayName 'netgraph client' `
+        -Description 'Runs what the netgraph server asks of this machine, within its roles' `
+        -StartupType Automatic | Out-Null
+    # Restarted when it exits with an error, as it does to update itself.
+    & (Join-Path $env:SystemRoot 'System32\sc.exe') failure $service reset= 86400 actions= restart/5000/restart/5000/restart/60000 | Out-Null
+    & (Join-Path $env:SystemRoot 'System32\sc.exe') failureflag $service 1 | Out-Null
+    Start-Service -Name $service
+    Write-Host "netgraph: done: $Name runs as the $service service, and shows under Fleet -> Clients"
+} finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}

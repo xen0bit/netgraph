@@ -64,6 +64,9 @@ type Config struct {
 	Dist *dist.Store
 	// Proxy trusts a reverse proxy to say who someone is. Nil trusts none.
 	Proxy *ProxyAuth
+	// PublicURL is the server's URL as clients reach it, for onboarding URLs'
+	// installers; "" takes it from each request.
+	PublicURL string
 	// Notify is where alerts go, for Settings. Nil when there are none.
 	Notify Notify
 	// LLM is a language model Ask may use when asked to. Nil when there's none.
@@ -98,10 +101,12 @@ type Server struct {
 	ingestStats ingestMetrics
 	liveSubs    atomic.Int32
 	modelAsks   chan struct{}
-	done        chan struct{}
-	doneOnce    sync.Once
-	memo        *memo
-	routeTimes  routeTimes
+	// onboardLimit bounds requests to one-time onboarding URLs, by address.
+	onboardLimit rateLimit
+	done         chan struct{}
+	doneOnce     sync.Once
+	memo         *memo
+	routeTimes   routeTimes
 }
 
 // SetTokens replaces the ingest and read tokens, so a SIGHUP can rotate
@@ -146,7 +151,7 @@ func New(cfg Config) *Server {
 	if cfg.MaxBatch <= 0 {
 		cfg.MaxBatch = 32 << 20
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), log: cfg.Logger, done: make(chan struct{}), modelAsks: make(chan struct{}, maxModelAsks), memo: newMemo()}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), log: cfg.Logger, done: make(chan struct{}), modelAsks: make(chan struct{}, maxModelAsks), memo: newMemo(), onboardLimit: rateLimit{n: 30}}
 	s.SetTokens(cfg.IngestToken, cfg.ReadToken)
 	s.SetAgentToken(cfg.AgentToken)
 	s.SetRoleTokens(cfg.OperatorToken, cfg.AdminToken)
@@ -240,6 +245,7 @@ func New(cfg Config) *Server {
 	s.registerVPNRoutes()
 	s.registerEdgeRoutes()
 	s.registerClientRoutes()
+	s.registerOnboardRoutes()
 	s.mux.Handle("POST /api/v1/ask", s.require(RoleViewer, s.ask))
 	s.mux.Handle("POST /api/v1/annotations", s.require(RoleOperator, s.createAnnotation))
 	s.mux.Handle("DELETE /api/v1/annotations/{id}", s.require(RoleOperator, s.deleteAnnotation))

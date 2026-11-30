@@ -38,6 +38,7 @@ jobs:
       web: ${{ steps.affected.outputs.web }}
       lab: ${{ steps.affected.outputs.lab }}
       edgelab: ${{ steps.affected.outputs.edgelab }}
+      onboardlab: ${{ steps.affected.outputs.onboardlab }}
       bpf: ${{ steps.affected.outputs.bpf }}
       docker: ${{ steps.affected.outputs.docker }}
       release: ${{ steps.affected.outputs.release }}
@@ -347,3 +348,18 @@ jobs:
       - name: Enable TUN
         run: sudo modprobe tun || true
       - run: make edge.lab
+
+  # The onboarding URL's shell installer, piped to sh on Debian, Alpine and
+  # OpenWrt containers: download, SHA-256 check, enroll, and run.
+  onboard-lab:
+    name: onboarding installers (docker)
+    needs: changes
+    if: needs.changes.outputs.onboardlab == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+          cache: true
+      - run: make onboard.lab

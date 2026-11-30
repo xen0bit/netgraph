@@ -30,14 +30,25 @@ func TestClientsTab(t *testing.T) {
 	s.eval(`(() => { const f = document.querySelector("[data-client-add]"); f.name.value = "router-1";
 		f.querySelector('input[value="agent"]').checked = true; f.requestSubmit(); return true; })()`, nil)
 	s.waitFor("the token and commands, once", `(() => { const b = document.querySelector("#client-issued"); return !!b && !b.hidden &&
-		b.querySelector("[data-enroll-cmd]").textContent.includes("netgraph-client enroll -server `+url+` -name router-1 -token ") &&
+		b.querySelector("[data-onboard-url]").textContent.startsWith("`+url+`/e/") &&
+		b.querySelector("[data-onboard-sh]").textContent === "curl -fsSL " + b.querySelector("[data-onboard-url]").textContent + " | sudo sh" &&
+		b.querySelector("[data-enroll-cmd]").textContent === "netgraph-client enroll " + b.querySelector("[data-onboard-url]").textContent &&
 		b.querySelector("[data-run-cmd]").textContent === "netgraph-client run -roles sensor,agent"; })()`)
 	s.waitFor("router-1 awaiting enrollment", `[...document.querySelectorAll("table.clients tr")].some((r) => r.textContent.includes("router-1") && r.textContent.includes("Awaiting enrollment"))`)
 
 	// The machine spends the token.
 	var cmd string
-	s.eval(`document.querySelector("[data-enroll-cmd]").textContent`, &cmd)
-	token := cmd[strings.LastIndex(cmd, " ")+1:]
+	s.eval(`document.querySelector("[data-onboard-url]").textContent`, &cmd)
+	token := cmd[strings.LastIndex(cmd, "/")+1:]
+	// The link itself, before it's spent: an installer for curl.
+	if req, _ := http.NewRequest("GET", cmd, nil); req != nil {
+		req.Header.Set("User-Agent", "curl/8")
+		r, err := http.DefaultClient.Do(req)
+		if err != nil || r.StatusCode != 200 {
+			t.Fatalf("the onboarding link: %v %v", r, err)
+		}
+		r.Body.Close()
+	}
 	body, _ := json.Marshal(map[string]string{"client": "router-1", "token": token})
 	resp, err := http.Post(url+"/api/v1/client/enroll", "application/json", bytes.NewReader(body))
 	if err != nil || resp.StatusCode != 200 {
