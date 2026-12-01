@@ -172,7 +172,10 @@ newer than what it runs, before it parses or writes anything. A bundle names
 listeners and nothing else: no commands, and no paths. The one other thing the
 controller signs for an edge is a kick (`edgeconf.Kick`): end one open session, named by
 the edge's run, its number for it and when it opened, under a signing domain of its own,
-for that edge, expiring in minutes. It changes no configuration and runs nothing; the
+for that edge, expiring in minutes. A listener's `share` puts it on a port the edge binds
+and demultiplexes by the ClientHello's server name (`internal/edge/share.go`, bounded,
+`FuzzReadClientHello`) without terminating TLS: each listener keeps its own certificate
+and sees the client's address. A kick changes no configuration and runs nothing; the
 protocol ends the session, and every veepin server registers how
 (`SetSessionEnder`, `vpn/kick_test.go`). A protocol option that
 takes a file arrives as the file's content, and the edge refuses one sent as a

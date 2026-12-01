@@ -4,7 +4,7 @@
 set -eu
 if [ ! -s /pki/server.crt ]; then
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
-    -subj /CN=vpn.example.com -addext "subjectAltName=IP:198.18.1.10,DNS:vpn.example.com" \
+    -subj /CN=vpn.example.com -addext "subjectAltName=IP:198.18.1.10,DNS:vpn.example.com,DNS:*.vpn.example.com" \
     -keyout /pki/server.key -out /pki/server.crt
   chmod 0644 /pki/server.key /pki/server.crt
 fi

@@ -58,7 +58,28 @@ type Listener struct {
 	// user its handshake proved. The edge enforces it in a firewall table it
 	// owns (internal/edge/access.go).
 	Access *Access `json:"access,omitempty"`
+	// Share, if set, also takes this listener's TLS connections on a port the
+	// edge shares among several, by the name the client asks for (SNI).
+	Share *Share `json:"share,omitempty"`
 }
+
+// Share puts a TLS listener on a port shared with others: the edge reads each
+// connection's ClientHello there, before any TLS, and hands the connection to
+// the listener whose Names it asks for, or to the port's Default when it asks
+// for none of them. The listener still serves its own port, which carries its
+// UDP companion (DTLS) too.
+type Share struct {
+	Port    int      `json:"port"`
+	Names   []string `json:"names,omitempty"`
+	Default bool     `json:"default,omitempty"`
+}
+
+// SharedProtocols are those whose listeners can share a port: TLS over TCP,
+// starting with a ClientHello.
+var SharedProtocols = map[string]bool{"anyconnect": true, "gp": true, "fortinet": true, "pulse": true, "sstp": true, "softether": true}
+
+// MaxShareNames bounds a listener's names on a shared port.
+const MaxShareNames = 16
 
 // Access is a listener's policy for traffic its sessions send into the
 // network: rules in order, the first that matches decides, and Default decides
@@ -102,6 +123,7 @@ const domain = "netgraph-edge-config-v1\n"
 
 var (
 	nameRE   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	hostRE   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
 	protoRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	keyRE    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 	ifaceRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$`)
@@ -123,6 +145,11 @@ func (b Bundle) Validate() error {
 		return fmt.Errorf("%d listeners, more than %d", len(b.Listeners), MaxListeners)
 	}
 	seen := map[string]bool{}
+	type portUse struct {
+		names    map[string]string
+		fallback string
+	}
+	shared := map[int]*portUse{}
 	for _, l := range b.Listeners {
 		if !nameRE.MatchString(l.Name) {
 			return fmt.Errorf("listener name %q: lowercase letters, digits and dashes, starting with a letter, at most 32", l.Name)
@@ -159,6 +186,47 @@ func (b Bundle) Validate() error {
 				return fmt.Errorf("listener %q: access: %w", l.Name, err)
 			}
 		}
+		if sh := l.Share; sh != nil {
+			if !SharedProtocols[strings.TrimPrefix(l.Protocol, "pq-")] {
+				return fmt.Errorf("listener %q: %s can't share a port: only TLS over TCP can", l.Name, l.Protocol)
+			}
+			if sh.Port < 1 || sh.Port > 65535 {
+				return fmt.Errorf("listener %q: share: port %d out of range", l.Name, sh.Port)
+			}
+			own, err := strconv.Atoi(l.Options["port"])
+			if err != nil || own < 1 || own > 65535 {
+				return fmt.Errorf("listener %q: share: the listener names its own port (option port), which the shared port feeds", l.Name)
+			}
+			if own == sh.Port {
+				return fmt.Errorf("listener %q: share: port %d is the listener's own", l.Name, sh.Port)
+			}
+			if len(sh.Names) == 0 && !sh.Default {
+				return fmt.Errorf("listener %q: share: names, or default, or both", l.Name)
+			}
+			if len(sh.Names) > MaxShareNames {
+				return fmt.Errorf("listener %q: share: more than %d names", l.Name, MaxShareNames)
+			}
+			use := shared[sh.Port]
+			if use == nil {
+				use = &portUse{names: map[string]string{}}
+				shared[sh.Port] = use
+			}
+			for _, n := range sh.Names {
+				if !hostRE.MatchString(n) || len(n) > 253 || n != strings.ToLower(n) {
+					return fmt.Errorf("listener %q: share: %q is not a lower-case host name", l.Name, n)
+				}
+				if other, dup := use.names[n]; dup {
+					return fmt.Errorf("listener %q: share: %s on port %d is listener %q's", l.Name, n, sh.Port, other)
+				}
+				use.names[n] = l.Name
+			}
+			if sh.Default {
+				if use.fallback != "" {
+					return fmt.Errorf("listener %q: share: port %d already defaults to listener %q", l.Name, sh.Port, use.fallback)
+				}
+				use.fallback = l.Name
+			}
+		}
 		for k, v := range l.Files {
 			if !keyRE.MatchString(k) {
 				return fmt.Errorf("listener %q: file option %q is not valid", l.Name, k)
@@ -166,6 +234,16 @@ func (b Bundle) Validate() error {
 			if len(v) > MaxFileBytes || strings.ContainsRune(v, 0) {
 				return fmt.Errorf("listener %q: file %q: at most %d bytes of text", l.Name, k, MaxFileBytes)
 			}
+		}
+	}
+	// A shared port is the edge's to bind: no TLS listener may take it as
+	// its own.
+	for _, l := range b.Listeners {
+		if !SharedProtocols[strings.TrimPrefix(l.Protocol, "pq-")] {
+			continue
+		}
+		if own, err := strconv.Atoi(l.Options["port"]); err == nil && shared[own] != nil {
+			return fmt.Errorf("listener %q: port %d is shared, so the edge binds it", l.Name, own)
 		}
 	}
 	return nil

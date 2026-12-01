@@ -276,6 +276,30 @@ What the policy doesn't cover:
 - Connections that were already established when a rule changed: they keep
   going, and only new ones meet the new rule.
 
+## One port for several TLS listeners
+
+AnyConnect, GlobalProtect, Fortinet, Pulse, SSTP and SoftEther listeners can
+share a port, say 443, as well as serving their own:
+
+```json
+{"name": "ssl", "protocol": "anyconnect", "options": {"port": "8443"},
+ "share": {"port": 443, "names": ["vpn.example.com"], "default": true}},
+{"name": "sstp", "protocol": "sstp", "options": {"port": "4443"},
+ "share": {"port": 443, "names": ["sstp.example.com"]}}
+```
+
+The edge binds the shared port and reads each connection's TLS ClientHello,
+and nothing past it, for the name the client asks for (SNI). It hands the
+connection, bytes and all, to the listener sharing that name, or to the port's
+`default` if it asks for none of them; with no default, it closes it. The
+listener terminates TLS with its own certificate and sees the client's own
+address. Its own port still serves, and still carries its UDP companion (DTLS),
+so give each listener its own `port`; nothing else may bind a shared one.
+
+Clients choose a listener by host name, so each name must resolve to the edge
+and be on that listener's certificate. A GlobalProtect portal names its gateway
+without a port, which is 443: share 443 and the gateway is reachable.
+
 ## Disconnecting someone
 
 An admin opens an open session under VPN and presses **Disconnect**
@@ -307,6 +331,6 @@ Sessions follow the raw records for retention, and `db purge` removes them.
 This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
 
 - Sessions for the other protocols (SSH, Nebula, MASQUE, L2TPv3).
-- One port for every TLS protocol. Each listener has its own port today, and a
-  GlobalProtect portal names its gateway without one, so GlobalProtect needs 443.
+- Sharing a port by anything but the name a client asks for: two TLS
+  listeners on one name, or a client that sends none, need ports of their own.
 - QR codes for anything but a WireGuard profile and a client's onboarding link.

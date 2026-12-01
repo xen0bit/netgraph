@@ -71,9 +71,16 @@ func labListeners(t *testing.T, wan string) []labListener {
 		// remote may reach their iperf3 server and ping, and nothing else.
 		Access: &edgeconf.Access{Default: "deny", Rules: []edgeconf.AccessRule{
 			{Action: "allow", Users: []string{"group:remote"}, To: []string{"10.78.0.30/32"}, Ports: []string{"tcp/5203", "icmp"}},
-			{Action: "allow", Users: []string{"m-ssl@client"}, To: []string{"10.78.0.30/32"}, Ports: []string{"icmp"}}}}})
+			{Action: "allow", Users: []string{"m-ssl@client", "m-ssl-shared@client"}, To: []string{"10.78.0.30/32"}, Ports: []string{"icmp"}}}}})
 	ssl.UsersFrom = []string{"group:remote"}
 	ssl.ManagedClients = true
+	// Five TLS listeners also share port 7443, by the name a client asks for;
+	// AnyConnect takes whatever asks for none of them.
+	ssl.Share = &edgeconf.Share{Port: 7443, Names: []string{"ac.vpn.example.com"}, Default: true}
+	share := func(l labListener, name string) labListener {
+		l.Share = &edgeconf.Share{Port: 7443, Names: []string{name + ".vpn.example.com"}}
+		return l
+	}
 	return []labListener{
 		ssl,
 		nat(edgeconf.Listener{Name: "office", Protocol: "wireguard", Options: map[string]string{
@@ -88,17 +95,17 @@ func labListeners(t *testing.T, wan string) []labListener {
 		managed(nat(edgeconf.Listener{Name: "gp", Protocol: "gp", Options: map[string]string{
 			"user": "dave", "pass": "opensesame", "port": "443", "esp-port": "4501", "public": "198.18.1.10",
 			"pool": "10.13.13.0/24", "tun": "gp-gp"}, Files: tls()})),
-		managed(nat(edgeconf.Listener{Name: "forti", Protocol: "fortinet", Options: map[string]string{
+		share(managed(nat(edgeconf.Listener{Name: "forti", Protocol: "fortinet", Options: map[string]string{
 			"user": "erin", "pass": "swordfish", "port": "10443", "no-dtls": "true", "pool": "10.14.14.0/24", "tun": "ft-forti"},
-			Files: tls()})),
+			Files: tls()})), "forti"),
 		managed(nat(edgeconf.Listener{Name: "ovpn", Protocol: "openvpn", Options: map[string]string{
 			"port": "1194", "pool": "10.15.15.0/24", "tun": "ov-ovpn"},
 			Files: map[string]string{
 				"ca":   fileFrom(t, "openvpn-client", "/pki/ovpn-ca.crt"),
 				"cert": fileFrom(t, "openvpn-client", "/pki/ovpn-server.crt"),
 				"key":  fileFrom(t, "openvpn-client", "/pki/ovpn-server.key")}})),
-		managed(nat(edgeconf.Listener{Name: "sstp", Protocol: "sstp", Options: map[string]string{
-			"user": "grace", "password": "hopper", "port": "4443", "pool": "10.16.16.0/24", "tun": "st-sstp"}, Files: tls()})),
+		share(managed(nat(edgeconf.Listener{Name: "sstp", Protocol: "sstp", Options: map[string]string{
+			"user": "grace", "password": "hopper", "port": "4443", "pool": "10.16.16.0/24", "tun": "st-sstp"}, Files: tls()})), "sstp"),
 		// AmneziaWG: WireGuard with its packets disguised, the disguise
 		// handed to each managed client with its peer.
 		managed(nat(edgeconf.Listener{Name: "awg", Protocol: "amneziawg", Options: map[string]string{
@@ -107,8 +114,8 @@ func labListeners(t *testing.T, wan string) []labListener {
 			"pad-init": "37", "pad-resp": "91"}})),
 		// SoftEther's challenge needs the secret itself: the edge holds each
 		// managed client's, beside ivan's.
-		managed(nat(edgeconf.Listener{Name: "se", Protocol: "softether", Options: map[string]string{
-			"user": "ivan", "pass": "tank", "port": "5555", "tun": "se-se"}, Files: tls()})),
+		share(managed(nat(edgeconf.Listener{Name: "se", Protocol: "softether", Options: map[string]string{
+			"user": "ivan", "pass": "tank", "port": "5555", "tun": "se-se"}, Files: tls()})), "se"),
 		// Cisco IPsec and L2TP: the other two on UDP 500 and 4500, each on an
 		// edge address of its own. The group key and the PSK are shared by
 		// design; each machine's XAuth or MS-CHAPv2 secret is its own.
@@ -118,9 +125,9 @@ func labListeners(t *testing.T, wan string) []labListener {
 		managed(nat(edgeconf.Listener{Name: "l2tp", Protocol: "l2tp", Options: map[string]string{
 			"psk": "l2tp-lab-psk", "user": "ken", "password": "secret",
 			"listen": "198.18.3.10", "public": "198.18.3.10", "pool": "10.21.21.0/24", "tun": "l2-l2tp"}})),
-		managed(nat(edgeconf.Listener{Name: "pulse", Protocol: "pulse", Options: map[string]string{
+		share(managed(nat(edgeconf.Listener{Name: "pulse", Protocol: "pulse", Options: map[string]string{
 			"user": "heidi", "pass": "trustno1", "port": "9443", "no-esp": "true", "public": "198.18.1.10",
-			"pool": "10.17.17.0/24", "tun": "pl-pulse"}, Files: tls()})),
+			"pool": "10.17.17.0/24", "tun": "pl-pulse"}, Files: tls()})), "pulse"),
 	}
 }
 

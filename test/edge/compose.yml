@@ -150,6 +150,13 @@ services:
     # A default route, as a machine has: veepin routes the edge's address
     # around the tunnel by it. The network is internal; nothing leaves.
     command: ["sh", "-c", "ip route add default via 198.18.1.1; exec sleep infinity"]
+    # The names the edge's shared port routes by (managedClients).
+    extra_hosts:
+      - "ac.vpn.example.com:198.18.1.10"
+      - "sstp.vpn.example.com:198.18.1.10"
+      - "se.vpn.example.com:198.18.1.10"
+      - "forti.vpn.example.com:198.18.1.10"
+      - "pulse.vpn.example.com:198.18.1.10"
     networks:
       public: { ipv4_address: 198.18.1.60 }
       ipsec2: { ipv4_address: 198.18.2.60 }

@@ -84,6 +84,8 @@ type Edge struct {
 	nextSession atomic.Uint64
 
 	acc *access
+	// shared runs the ports TLS listeners share, by name (share.go).
+	shared *shares
 
 	mu       sync.Mutex
 	captures map[string]*tunCapture // listener name -> its TUN's capture
@@ -146,7 +148,10 @@ func New(cfg Config) *Edge {
 		}
 	}
 	e := &Edge{cfg: cfg, log: cfg.Logger, captures: map[string]*tunCapture{}, warned: map[string]bool{}, sessions: map[uint64]kickable{},
-		changed: make(chan struct{}, 1)}
+		changed: make(chan struct{}, 1), shared: newShares(cfg.Logger)}
+	// Every TLS listener this process binds gets the connections routed to it
+	// from a shared port: one edge per process.
+	client.SetListenHook(e.shared.hook)
 	isLocal := sensor.LocalAddr
 	e.local.Store(&isLocal)
 	e.proc = sensor.NewProcessor(sensor.Config{
@@ -165,6 +170,11 @@ func New(cfg Config) *Edge {
 // SetAccess replaces the listeners' access policy, by listener name, and
 // rebuilds the edge's firewall table from it and the sessions open now.
 func (e *Edge) SetAccess(p map[string]edgeconf.Access) error { return e.acc.setPolicy(p) }
+
+// SetShares makes the shared ports what the listeners say (edgeconf.Share):
+// ports bound, and which name goes to which listener. It runs before the
+// listeners are reconciled.
+func (e *Edge) SetShares(ls []edgeconf.Listener) error { return e.shared.set(ls) }
 
 // Reload reconciles the listeners to the directory again: the SIGHUP path.
 func (e *Edge) Reload() error { return e.mgr.Apply() }
@@ -202,6 +212,7 @@ func (e *Edge) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			e.shared.close()
 			err := e.mgr.Close()
 			e.acc.close()
 			now := time.Now()
