@@ -100,6 +100,7 @@ type Server struct {
 	roleTok     atomic.Pointer[roleTokens]
 	ingestStats ingestMetrics
 	liveSubs    atomic.Int32
+	wake        *wakeHub
 	modelAsks   chan struct{}
 	// onboardLimit bounds requests to one-time onboarding URLs, by address.
 	onboardLimit rateLimit
@@ -151,7 +152,7 @@ func New(cfg Config) *Server {
 	if cfg.MaxBatch <= 0 {
 		cfg.MaxBatch = 32 << 20
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), log: cfg.Logger, done: make(chan struct{}), modelAsks: make(chan struct{}, maxModelAsks), memo: newMemo(), onboardLimit: rateLimit{n: 30}}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), log: cfg.Logger, done: make(chan struct{}), modelAsks: make(chan struct{}, maxModelAsks), memo: newMemo(), onboardLimit: rateLimit{n: 30}, wake: newWakeHub()}
 	s.SetTokens(cfg.IngestToken, cfg.ReadToken)
 	s.SetAgentToken(cfg.AgentToken)
 	s.SetRoleTokens(cfg.OperatorToken, cfg.AdminToken)

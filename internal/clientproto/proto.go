@@ -52,6 +52,15 @@ type Manifest struct {
 	VPN       *VPN     `json:"vpn,omitempty"`
 	EdgeKey   string   `json:"edge_key,omitempty"` // the controller's public key, for the edge role
 	PollS     int      `json:"poll_s"`             // seconds until it should ask again
+	// Gen numbers the server's changes to what this client should run; a
+	// wait on WaitPath with it answers once it differs.
+	Gen uint64 `json:"gen"`
+}
+
+// Wait is the server's answer to a wait that saw a change: the generation it
+// saw. It says nothing of what changed: the manifest does.
+type Wait struct {
+	Gen uint64 `json:"gen"`
 }
 
 // VPN is what the vpn role connects with. For WireGuard (Protocol "" or
@@ -100,4 +109,5 @@ const (
 	EnrollPath   = "/api/v1/client/enroll"
 	ManifestPath = "/api/v1/client/manifest"
 	DistPath     = "/api/v1/client/dist/" // + version/file
+	WaitPath     = "/api/v1/client/wait"  // ?gen=N
 )

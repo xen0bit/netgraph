@@ -139,8 +139,13 @@ Behind a private CA, give `enroll` the `-ca-file`; `run` uses the one it kept.
 Every five minutes, and at start, the client reports what it runs and what it
 allows, and the server answers with its roles and the release to run them
 from. When that changes what it runs, it reports again within seconds, so
-Fleet shows a role running as soon as it is; a change made on the server
-reaches the client at its next poll. For each role the client:
+Fleet shows a role running as soon as it is. A change made on the server
+reaches the client within seconds too: between polls the client holds a
+request open (`GET /api/v1/client/wait`), which the server answers as soon as
+something that client should run changed: its roles, its VPN, a listener, or
+the client being forgotten. The answer is a doorbell and carries nothing: the
+client then asks for its manifest, as it would at a poll. A server without it
+leaves the client to its five-minute poll. For each role the client:
 
 - fetches the archive for its own platform (an ARMv5 router gets the v5 build)
   from the server;

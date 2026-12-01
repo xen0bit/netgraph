@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xen0bit/netgraph/internal/buildinfo"
@@ -68,6 +69,11 @@ type supervisor struct {
 	edgeKey string
 	// ranChanged is set when the last poll changed what runs, unreported.
 	ranChanged bool
+	// gen is the generation the last manifest named (genKnown once there is
+	// one); wake is rung by the server's doorbell (waitLoop) to ask now.
+	gen      atomic.Uint64
+	genKnown atomic.Bool
+	wake     chan struct{}
 
 	// exe is the client's own binary, which it updates unless noSelfUpdate;
 	// restart is set once it has, to stop what runs and start as the new one.
@@ -80,6 +86,10 @@ type supervisor struct {
 // reportSoon is when a client that changed what it runs reports it, rather
 // than at the server's next poll. A variable for tests.
 var reportSoon = 5 * time.Second
+
+// wakeSettle is how long a client waits after the server's doorbell before it
+// asks: a person's change often comes as a few writes in a row.
+var wakeSettle = time.Second
 
 // testPoll, set by tests, replaces the server's poll interval.
 var testPoll time.Duration
@@ -137,8 +147,12 @@ func (s *supervisor) run(ctx context.Context) error {
 	next := time.Now()
 	started, answered, settled := time.Now(), false, false
 	defer s.stopAll()
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
+	}
+	go s.waitLoop(ctx)
 	for {
-		if time.Now().After(next) {
+		if !time.Now().Before(next) {
 			d, err := s.once(ctx)
 			if s.restart {
 				s.stopAll()
@@ -168,6 +182,8 @@ func (s *supervisor) run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-s.wake:
+			next = time.Now()
 		case <-tick.C:
 			s.reap(ctx)
 			if !settled && answered && time.Since(started) >= confirmWindow {
@@ -197,6 +213,8 @@ func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
+	s.gen.Store(m.Gen)
+	s.genKnown.Store(true)
 	poll := time.Duration(m.PollS) * time.Second
 	if m.EdgeKey != "" {
 		s.edgeKey = m.EdgeKey
@@ -300,6 +318,68 @@ func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
 	}
 	s.ranChanged = !maps.Equal(rep.Running, s.running())
 	return poll, nil
+}
+
+// waitLoop holds a wait open on the server, and asks for the manifest as soon
+// as the server says something this client should run changed. The answer is
+// only a doorbell: what to run still comes from the manifest alone. A server
+// without it (an older one) answers 404, and the client keeps to its poll.
+func (s *supervisor) waitLoop(ctx context.Context) {
+	backoff := 5 * time.Second
+	pause := func(d time.Duration) bool {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return true
+		}
+	}
+	ring := func() {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
+	for ctx.Err() == nil {
+		if !s.genKnown.Load() {
+			if !pause(time.Second) {
+				return
+			}
+			continue
+		}
+		g, woke, err := s.conn.wait(ctx, s.state.Credential, s.gen.Load())
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			var he *httpErr
+			if errors.As(err, &he) {
+				switch he.code {
+				case http.StatusNotFound, http.StatusMethodNotAllowed:
+					s.log.Debug("the server has no doorbell: asking every poll", "err", err)
+					return
+				case http.StatusUnauthorized:
+					ring() // the manifest says so, and what runs stops
+				}
+			}
+			s.log.Debug("waiting on the server", "err", err)
+			if !pause(backoff) {
+				return
+			}
+			backoff = min(2*backoff, time.Minute)
+			continue
+		}
+		backoff = 5 * time.Second
+		if woke {
+			s.gen.Store(g)
+			if !pause(wakeSettle) {
+				return
+			}
+			ring()
+		}
+	}
 }
 
 // running is each role this client runs, and the version.

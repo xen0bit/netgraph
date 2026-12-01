@@ -55,7 +55,8 @@ that are easy to break.
   and never a release older than it runs. The key's public half is built in
   (`internal/release/key.go`), and its private half is CI's secret, never on a server. A client
   runs only the roles its machine allows (`-roles`): the server may ask for fewer, never more,
-  and sends data (roles, a release, a VPN peer), never a command, a path or a role's flags. A
+  and sends data (roles, a release, a VPN peer), never a command, a path or a role's flags. Its
+  doorbell (`/api/v1/client/wait`) carries no data: it only makes the client ask for its manifest now. A
   new release that exits within a minute is put back by itself. The client updates itself the
   same way (`selfupdate.go`): only to a newer signed release, after the new binary runs here and
   names the manifest's version, keeping `<binary>.prev` and `self-update.json` until it settles

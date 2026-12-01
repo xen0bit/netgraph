@@ -315,8 +315,9 @@ func TestEndToEnd(t *testing.T) {
 		return !!f && f.listener.value === "ssl" && f.endpoint.value === "vpn.e2e.example:443"; })()`)
 	ui.eval(`(() => { const f = document.querySelector("#panel-body [data-client-vpn]"); f.routes.value = "10.79.0.0/24"; f.requestSubmit(); return true; })()`)
 	ui.wait("connected", `document.querySelector("#panel-body")?.textContent.includes("as laptop@client")`)
-	// The client hears of it at its next poll: up to five minutes.
-	waitFor(t, "the laptop to reach the network behind the edge", 7*time.Minute, func() bool {
+	// The server rings the client's doorbell, so it hears of it in seconds,
+	// not at its next poll; the edge takes the new version within 30 s.
+	waitFor(t, "the laptop to reach the network behind the edge", 90*time.Second, func() bool {
 		_, err := composeErr("exec", "-T", "laptop", "ping", "-c1", "-W1", "10.79.0.30")
 		return err == nil
 	})
