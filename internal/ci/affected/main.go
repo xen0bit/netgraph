@@ -179,6 +179,9 @@ func hasPrefix(files []string, prefixes ...string) bool {
 // decide is the whole policy, a pure function of the changed paths and the
 // package graph, so it can be tested without git.
 func decide(changed []string, all bool, pkgs []pkg) Result {
+	// asked is everything because the run asked for it (a push to main, a
+	// schedule), not because a shared file changed.
+	asked := all
 	if !all && hasPrefix(changed, everything...) {
 		all = true
 	}
@@ -235,7 +238,20 @@ func decide(changed []string, all bool, pkgs []pkg) Result {
 	cmd := func(name string) bool { return affected[mod+"/cmd/"+name] }
 
 	r.Go = len(r.Packages) > 0
-	r.Sensor, r.Server, r.Edge, r.Agent = cmd("netgraph-sensor"), cmd("netgraph"), cmd("netgraph-edge"), cmd("netgraph-agent")
+	r.Sensor, r.Server, r.Edge = cmd("netgraph-sensor"), cmd("netgraph"), cmd("netgraph-edge")
+	// The agent's jobs run on macOS and Windows, whose hosted runners can
+	// queue for hours: on a pull request they run only for what can change
+	// the agent's tests (its packages and what they import, the module's
+	// dependencies, or the job itself), not for the Makefile or this tool,
+	// which they don't use. A push to main still runs them.
+	agentPkgs := false
+	for _, p := range pkgs {
+		if (strings.Contains(p.ImportPath, "/internal/agent") || strings.HasSuffix(p.ImportPath, "/cmd/netgraph-agent")) &&
+			(reaches(p.ImportPath) || reaches(p.TestImports...) || reaches(p.XTestImports...)) {
+			agentPkgs = true
+		}
+	}
+	r.Agent = asked || agentPkgs || hasPrefix(changed, "go.mod", "go.sum", ".github/workflows/ci.yml")
 	serverSide := hasPrefix(changed, "internal/api/", "internal/store/", "web/")
 	r.Web = all || hasPrefix(changed, "web/", "test/browser/", "internal/api/")
 	r.Lab = all || r.Sensor || serverSide || hasPrefix(changed, "test/lab/", "deploy/", "internal/testutil/")

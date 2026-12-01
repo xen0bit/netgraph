@@ -14,12 +14,13 @@ const mod = "example.com/ng"
 var graph = []pkg{
 	{ImportPath: mod + "/internal/decode", Dir: "internal/decode"},
 	{ImportPath: mod + "/internal/store", Dir: "internal/store", Deps: []string{mod + "/internal/decode"}},
-	{ImportPath: mod + "/internal/agent", Dir: "internal/agent"},
+	{ImportPath: mod + "/internal/wire", Dir: "internal/wire"},
+	{ImportPath: mod + "/internal/agent", Dir: "internal/agent", Deps: []string{mod + "/internal/wire"}},
 	{ImportPath: mod + "/internal/testutil", Dir: "internal/testutil"},
 	{ImportPath: mod + "/internal/report", Dir: "internal/report", TestImports: []string{mod + "/internal/testutil"}},
 	{ImportPath: mod + "/cmd/netgraph-sensor", Dir: "cmd/netgraph-sensor", Deps: []string{mod + "/internal/decode"}},
 	{ImportPath: mod + "/cmd/netgraph", Dir: "cmd/netgraph", Deps: []string{mod + "/internal/store", mod + "/internal/decode"}},
-	{ImportPath: mod + "/cmd/netgraph-agent", Dir: "cmd/netgraph-agent", Deps: []string{mod + "/internal/agent"}},
+	{ImportPath: mod + "/cmd/netgraph-agent", Dir: "cmd/netgraph-agent", Deps: []string{mod + "/internal/agent", mod + "/internal/wire"}},
 	{ImportPath: mod + "/vpn/dataplane", Dir: "vpn/dataplane"},
 	{ImportPath: mod + "/vpn/internal/anyconnect", Dir: "vpn/internal/anyconnect", Deps: []string{mod + "/vpn/dataplane"}},
 	{ImportPath: mod + "/vpn/anyconnect", Dir: "vpn/anyconnect", Deps: []string{mod + "/vpn/internal/anyconnect", mod + "/vpn/dataplane"}},
@@ -63,7 +64,14 @@ func TestWhatAChangeAffects(t *testing.T) {
 		{"go.mod runs everything", []string{"go.mod"}, func(r Result) bool {
 			return r.All && len(r.Packages) == len(graph) && r.Release && r.Docker && slices.Equal(r.Shards, []string{"*"})
 		}},
-		{"CI itself runs everything", []string{".github/workflows/ci.yml"}, func(r Result) bool { return r.All }},
+		{"CI itself runs everything", []string{".github/workflows/ci.yml"}, func(r Result) bool { return r.All && r.Agent }},
+		// The agent's macOS and Windows jobs wait on scarce hosted runners: a
+		// change that can't reach its tests doesn't queue them.
+		{"the Makefile runs everything but the agent's platforms", []string{"Makefile", "web/app/main.tsx"}, func(r Result) bool {
+			return r.All && r.Web && r.Lab && !r.Agent
+		}},
+		{"this tool runs everything but the agent's platforms", []string{"internal/ci/affected/main.go"}, func(r Result) bool { return r.All && !r.Agent }},
+		{"a package the agent imports runs them", []string{"internal/wire/wire.go"}, func(r Result) bool { return r.Agent }},
 		{"the web UI", []string{"web/app/features/vpn/Sessions.tsx"}, func(r Result) bool { return r.Web && r.Lab && !r.Sensor }},
 		{"the edge lab's images", []string{"vpn/tests/interop/openconnect/Dockerfile"}, func(r Result) bool {
 			return r.EdgeLab && slices.Equal(r.Shards, []string{"anyconnect"})
