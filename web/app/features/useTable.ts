@@ -6,8 +6,8 @@ import { route } from "../core/route";
 import { useApi } from "../core/useApi";
 import { type Column, serverSort } from "../ui/DataTable";
 
-export function useTable<R>(path: string, name: string, columns: Column<R>[], limits?: [number, number]) {
-  const ss = serverSort(name, columns, route.value.query);
+export function useTable<R>(path: string, name: string, columns: Column<R>[], limits?: [number, number], extraQuery?: Record<string, string>) {
+  const ss = { ...serverSort(name, columns, route.value.query), ...extraQuery };
   const [extra, setExtra] = useState<{ asked: number; rows: R[] }>({ asked: limits?.[0] ?? 0, rows: [] });
   const res = useApi<R[]>(path, { window: true, query: ss });
   useEffect(() => setExtra({ asked: limits?.[0] ?? 0, rows: [] }), [res.data]);

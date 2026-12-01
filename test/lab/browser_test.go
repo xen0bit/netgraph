@@ -215,6 +215,7 @@ func checkWebUI(t *testing.T, devtools, ui, token, shotDir string, expect []stri
 	err = chromedp.Run(ctx,
 		clickTab("anomalies"),
 		chromedp.WaitVisible(`#t-anomalies thead`, chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector("#anomaly-note")?.textContent.length > 0`, nil, chromedp.WithPollingTimeout(30*time.Second)),
 		chromedp.Text(`#anomaly-note`, &learning, chromedp.ByQuery),
 		shot("anomalies"),
 	)
@@ -234,7 +235,7 @@ func checkWebUI(t *testing.T, devtools, ui, token, shotDir string, expect []stri
 			chromedp.SendKeys(`#token-input`, token, chromedp.ByQuery),
 			chromedp.Click(`#token-dialog button[value="ok"]`, chromedp.ByQuery),
 			chromedp.Poll(`Number(document.querySelector("#diagram canvas")?.dataset.nodes) > 0`, nil, chromedp.WithPollingTimeout(30*time.Second)),
-			chromedp.Poll(`document.querySelector("#connect").hidden`, nil, chromedp.WithPollingTimeout(20*time.Second)),
+			chromedp.Poll(`!document.querySelector("#connect") && !document.querySelector("#token-dialog").open`, nil, chromedp.WithPollingTimeout(20*time.Second)),
 			shot("token-recovered"),
 		)
 		if err != nil {
@@ -277,7 +278,7 @@ func checkWebUI(t *testing.T, devtools, ui, token, shotDir string, expect []stri
 		chromedp.Text(`#ask-answer`, &answer, chromedp.ByQuery),
 		chromedp.Evaluate(`document.querySelector("#ask-dialog").close()`, nil),
 		// What-if lives under Rules.
-		chromedp.Click(`.tabs button[data-area="rules"]`, chromedp.ByQuery),
+		chromedp.Click(`.sidebar a.nav-link[data-area="rules"]`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#whatif-open`, chromedp.ByQuery),
 		chromedp.Click(`#whatif-open`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#whatif-run`, chromedp.ByQuery),
@@ -307,8 +308,9 @@ func checkWebUI(t *testing.T, devtools, ui, token, shotDir string, expect []stri
 
 // checkKeepsView pans the graph and checks that redrawing the same view
 // keeps the pan: coming back from another tab redraws it, and switching
-// Live off must not redraw at all. #graph-note is rewritten on every draw,
-// so counting its mutations tells when a redraw has landed.
+// Live off must not redraw at all. The map's canvas outlives its page, and
+// every draw of a graph sets its data-edges, so counting those tells when a
+// redraw has landed.
 func checkKeepsView(t *testing.T, ctx context.Context) {
 	t.Helper()
 	const transform = `document.querySelector("#diagram canvas").dataset.view`
@@ -326,7 +328,7 @@ func checkKeepsView(t *testing.T, ctx context.Context) {
 	var panned, afterTab, livePanned, afterLive string
 	var drawsBeforeOff, drawsAfterOff int
 	err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__draws = 0; new MutationObserver(() => window.__draws++).observe(document.querySelector("#graph-note"), {childList: true}); 0`, nil),
+		chromedp.Evaluate(`window.__draws = 0; new MutationObserver(() => window.__draws++).observe(document.querySelector("#diagram canvas"), {attributes: true, attributeFilter: ["data-edges"]}); 0`, nil),
 		chromedp.Evaluate(pan, nil),
 		chromedp.Evaluate(transform, &panned),
 		clickTab("devices"),
@@ -371,16 +373,20 @@ func TestWebUI(t *testing.T) {
 	checkWebUI(t, devtools, ui, os.Getenv("NETGRAPH_READ_TOKEN"), os.Getenv("NETGRAPH_SHOTS"), strings.Fields(os.Getenv("NETGRAPH_EXPECT")))
 }
 
-// clickTab reaches a view the way a person does: its area, then the view in it.
+// clickTab reaches a view the way a person does: its area in the sidebar,
+// then the view's tab in it.
 func clickTab(tab string) chromedp.Action {
-	area := map[string]string{"flows": "activity", "dns": "activity", "facts": "activity", "destinations": "activity",
-		"findings": "findings", "anomalies": "findings", "incidents": "findings", "insights": "findings", "sensors": "fleet", "graph": "map"}[tab]
-	if area == "" {
-		area = tab
+	where := map[string][2]string{
+		"flows": {"activity", "_"}, "dns": {"activity", "dns"}, "facts": {"activity", "facts"}, "destinations": {"activity", "destinations"},
+		"findings": {"findings", "_"}, "anomalies": {"findings", "anomalies"}, "incidents": {"findings", "incidents"}, "insights": {"findings", "insights"},
+		"sensors": {"fleet", "sensors"}, "graph": {"map", ""}, "devices": {"devices", "_"},
+	}[tab]
+	if where[0] == "" {
+		where = [2]string{tab, ""}
 	}
-	acts := chromedp.Tasks{chromedp.Click(fmt.Sprintf(`.tabs button[data-area="%s"]`, area), chromedp.ByQuery)}
-	if area == "activity" || area == "findings" || area == "fleet" {
-		acts = append(acts, chromedp.Click(fmt.Sprintf(`#subtabs button[data-tab="%s"]`, tab), chromedp.ByQuery))
+	acts := chromedp.Tasks{chromedp.Click(fmt.Sprintf(`.sidebar a.nav-link[data-area="%s"]`, where[0]), chromedp.ByQuery)}
+	if where[1] != "" {
+		acts = append(acts, chromedp.Click(fmt.Sprintf(`#v-%s-tab-%s`, where[0], where[1]), chromedp.ByQuery))
 	}
 	return acts
 }

@@ -117,22 +117,12 @@ bpf-test:
 	docker run --rm --pid host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add SYS_RESOURCE \
 		-e NETGRAPH_BPF_TEST=1 -v $(CURDIR)/$(BIN_DIR)/bpf.test:/bpf.test:ro alpine /bpf.test -test.v -test.run Live
 
-## web.build: assemble the web UI into web/dist
-.PHONY: web.build
-web.build: web.old web.next
-	@echo "web/dist: $$(du -sh web/dist | cut -f1)"
-
-# The first UI is static files, copied as they are.
-.PHONY: web.old
-web.old:
-	rm -rf web/dist && mkdir -p web/dist
-	cp -r web/src/. web/dist/
-
-# The UI being built beside it (web/app), bundled with bun into web/dist/next.
+## web.build: bundle the web UI (web/app) into web/dist with bun
 BUN ?= bun
-.PHONY: web.next
-web.next: web.old
+.PHONY: web.build
+web.build:
 	cd web && $(BUN) install --frozen-lockfile && $(BUN) run build
+	@echo "web/dist: $$(du -sh web/dist | cut -f1)"
 
 ## web.check: typecheck the web UI and run its unit tests (bun)
 .PHONY: web.check

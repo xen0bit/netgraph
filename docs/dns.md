@@ -74,12 +74,12 @@ through, not validated.
 
 Two things decide what's refused:
 
-- **Blocklists** (Rules → Blocklists and profiles, or `netgraph blocklist`): hosts files,
+- **Blocklists** (Rules → Blocklists, or `netgraph blocklist`): hosts files,
   domain lists, and AdGuard/Adblock rules: `||ads.example^` blocks a name and its
   subdomains, `@@||ok.ads.example^` excepts one. A rule with modifiers
   (`$client`, `$dnsrewrite`) or wildcards means more than a name and is counted
   as invalid rather than guessed at. AdGuard's own DNS filter imports as it is.
-- **Rules** (Settings → DNS server, the Block and Allow buttons on Activity →
+- **Rules** (Rules → DNS, the Block and Allow buttons on Activity →
   DNS, or `netgraph dns`): block or allow a name, and its subdomains, for
   everyone, one device (by MAC) or a group (Devices → a device's profile).
   `allow *` for a device turns filtering off for it.

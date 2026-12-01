@@ -54,18 +54,18 @@ export const legacyTabs: Record<string, string[]> = {
   incidents: ["findings", "incidents"],
   insights: ["findings", "insights"],
   policy: ["rules"],
-  manage: ["rules", "lists"],
+  manage: ["rules", "saved"],
   wifi: ["wireless"],
   airspace: ["wireless", "airspace"],
   clients: ["fleet"],
-  sensors: ["fleet"],
-  agents: ["fleet"],
+  sensors: ["fleet", "sensors"],
+  agents: ["fleet", "agents"],
   edges: ["fleet", "edges"],
   settings: ["settings"],
 };
 
 // The query keys that carry over from a first-UI link as they are.
-const carried = ["from", "to", "live", "span", "q", "open", "sort", "device", "fstatus", "asev", "istatus", "dgroup",
+const legacyKeys = ["from", "to", "live", "span", "q", "open", "sort", "device", "fstatus", "asev", "istatus", "dgroup",
   "collapse", "dns", "sites", "anomalies", "networks", "processes", "identity", "top", "rec", "rec_at", "rec_lookback", "follow"];
 
 function legacy(q: URLSearchParams): Route {
@@ -73,11 +73,10 @@ function legacy(q: URLSearchParams): Route {
   // A link with no tab, but a window, was a link to the map.
   const path = tab ? (legacyTabs[tab] ?? ["home"]) : q.has("from") || q.has("open") ? ["map"] : [];
   const query = new URLSearchParams();
-  for (const k of carried) {
+  for (const k of legacyKeys) {
     const v = q.get(k);
     if (v !== null) query.set(k, v);
   }
-  if (tab && ["sensors", "agents"].includes(tab)) query.set("kind", tab.replace(/s$/, ""));
   return { path: [...path], query };
 }
 
@@ -114,4 +113,16 @@ export function listen(): void {
   addEventListener("hashchange", sync);
   addEventListener("popstate", sync);
   sync();
+}
+
+// The window, filter and map options carry from view to view; what belongs to
+// one view (a sort, what's open, its own filters) doesn't.
+const carries = ["from", "to", "live", "span", "q", "rec", "rec_at", "rec_lookback", "follow", "collapse", "dns", "sites", "anomalies", "networks", "processes", "identity", "top"];
+export function carried(q: URLSearchParams = route.peek().query): URLSearchParams {
+  const out = new URLSearchParams();
+  for (const k of carries) {
+    const v = q.get(k);
+    if (v !== null) out.set(k, v);
+  }
+  return out;
 }

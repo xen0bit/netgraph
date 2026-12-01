@@ -1,64 +1,55 @@
 package web
 
 import (
-	"bytes"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
-// Every module the page loads must be in the service worker's list: one left out
-// breaks the installed app the first time the server is away.
-func TestServiceWorkerListsEveryModule(t *testing.T) {
-	sw, err := os.ReadFile("src/sw.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = filepath.WalkDir("src/js", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, _ := filepath.Rel("src", p)
-		rel = filepath.ToSlash(rel)
-		// The capsule's player is written into capsules, never loaded by the page.
-		if rel != "js/capsule-player.js" && !strings.Contains(string(sw), `"`+rel+`"`) {
-			t.Errorf("sw.js does not list %s", rel)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-// The built shell is what the binary embeds and the service worker caches: a
-// source file changed without `make web.build` would ship the old UI.
-func TestDistMatchesSource(t *testing.T) {
-	if _, err := os.Stat("dist"); os.IsNotExist(err) {
+// The built page names its bundle, and the service worker keeps exactly what
+// was built: a file it lists that isn't there fails its install, and the
+// installed app the first time the server is away.
+func TestTheBuildIsWhole(t *testing.T) {
+	if _, err := os.Stat("dist/index.html"); os.IsNotExist(err) {
 		t.Skip("web/dist is not built; run make web.build")
 	}
-	err := filepath.WalkDir("src", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, _ := filepath.Rel("src", p)
-		want, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		got, err := os.ReadFile(filepath.Join("dist", rel))
-		if err != nil {
-			t.Errorf("web/dist is missing %s: run make web.build", filepath.ToSlash(rel))
-			return nil
-		}
-		if !bytes.Equal(want, got) {
-			t.Errorf("web/dist/%s differs from web/src/%s: run make web.build", filepath.ToSlash(rel), filepath.ToSlash(rel))
-		}
-		return nil
-	})
+	page, err := os.ReadFile("dist/index.html")
 	if err != nil {
 		t.Fatal(err)
+	}
+	refs := regexp.MustCompile(`(?:src|href)="([^"]+)"`).FindAllStringSubmatch(string(page), -1)
+	if len(refs) < 3 {
+		t.Fatalf("the page names %d files", len(refs))
+	}
+	for _, r := range refs {
+		if strings.Contains(r[1], ":") || strings.HasPrefix(r[1], "./api/") {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join("dist", filepath.FromSlash(r[1]))); err != nil {
+			t.Errorf("the page names %s, which wasn't built", r[1])
+		}
+	}
+	sw, err := os.ReadFile("dist/sw.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`const SHELL = (\[[^\]]*\]);`).FindSubmatch(sw)
+	if m == nil {
+		t.Fatal("sw.js lists no shell")
+	}
+	for _, f := range regexp.MustCompile(`"([^"]+)"`).FindAllSubmatch(m[1], -1) {
+		name := path.Clean(string(f[1]))
+		if name == "." {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join("dist", filepath.FromSlash(name))); err != nil {
+			t.Errorf("sw.js keeps %s, which wasn't built", name)
+		}
+	}
+	if _, err := os.Stat("dist/capsule.js"); err != nil {
+		t.Error("no capsule player: a capsule can't replay")
 	}
 }

@@ -307,5 +307,6 @@ func (s *Server) edgeConfirm(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
+	s.cfg.Store.PublishFleet("edge", name)
 	w.WriteHeader(http.StatusNoContent)
 }

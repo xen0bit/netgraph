@@ -30,7 +30,7 @@ Two limits, one on each side, and neither is the server's to lift:
   a release older than the one it runs.
 - **Only the roles the machine allows.** `netgraph-client run -roles
   sensor,agent` is the machine's own list. The server may ask for fewer roles
-  (Fleet → Clients), never more. This matters most for `vpn`, which changes the
+  (Fleet → Machines), never more. This matters most for `vpn`, which changes the
   machine's routes, and for an agent's `-enforce`, which the server can't turn
   on: extra flags for a role are the machine's (`-agent-flags`), not the
   server's.
@@ -54,7 +54,7 @@ What the server sends otherwise is data: which roles, which release, and for
    a directory (`release.json`, `release.json.sig` and the archives, as the
    GitHub release has them), checked the same way.
 
-2. Under **Fleet → Clients**, an admin adds the machine with its roles. The page
+2. Under **Fleet → Machines**, an admin adds the machine with its roles. The page
    shows a one-time **onboarding link**, good for a day, the commands to use it,
    and the link as a QR code, for a phone to carry it to a machine with a browser.
 
@@ -174,7 +174,7 @@ Each report says how every role is doing:
 - how many times it has restarted;
 - why it last stopped, in its own last line on stderr (bounded, and kept as text).
 
-Fleet → Clients shows this in each client's panel. A client that keeps
+Fleet → Machines shows this on each machine's page. A client that keeps
 restarting a role shows as *Restarting*, and one with no report in fifteen
 minutes (three polls) shows as *Quiet*.
 
@@ -213,7 +213,7 @@ what updates it.
 ## The VPN role
 
 A client allowed `vpn` connects its machine through one of an edge's listeners,
-the one an admin picks in its panel under Fleet → Clients. Any protocol whose
+the one an admin picks on its page under Fleet → Machines. Any protocol whose
 listener can tell one machine from another works: the listener has
 `"managed_clients": true` in its configuration (WireGuard and AmneziaWG
 listeners always take them). The server makes and keeps what the protocol needs, and the client
@@ -276,7 +276,7 @@ private key is the `NETGRAPH_RELEASE_KEY` secret and is never on a server.
 | `netgraph dist list` | the releases kept |
 
 The server offers its own version if it has it, and otherwise the newest it
-keeps. Fleet → Clients says which, and which machines are on another.
+keeps. Fleet → Machines says which, and which machines are on another.
 
 ### Nebula
 

@@ -1,10 +1,9 @@
 // Builds the web UI: bundles app/ with bun, then writes the page that loads
 // it and the service worker that keeps it, both naming the hashed files.
 //
-//   bun build.ts [--out dist/next] [--root ../]
+//   bun build.ts [--out dist] [--root ./]
 //
-// --root is where the server's API is, relative to the page: "../" while
-// this UI is served at /next/ beside the first one.
+// --root is where the server's API is, relative to the page.
 import { createHash } from "node:crypto";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
@@ -12,7 +11,7 @@ import { parseArgs } from "node:util";
 
 const { values } = parseArgs({
   args: Bun.argv.slice(2),
-  options: { out: { type: "string", default: "dist/next" }, root: { type: "string", default: "../" } },
+  options: { out: { type: "string", default: "dist" }, root: { type: "string", default: "./" } },
 });
 const out = values.out!;
 const root = values.root!;
@@ -35,12 +34,20 @@ if (!result.success) {
   process.exit(1);
 }
 
+// The capsule's player: one script, written whole into every capsule.
+const capsule = await Bun.build({ entrypoints: ["app/capsule.ts"], target: "browser", format: "iife", minify: true });
+if (!capsule.success) {
+  for (const l of capsule.logs) console.error(l);
+  process.exit(1);
+}
+await writeFile(join(out, "capsule.js"), await capsule.outputs[0]!.text());
+
 const files = result.outputs.map((o) => relative(out, o.path).split("\\").join("/"));
 const js = files.find((f) => f.endsWith(".js") && basename(f).startsWith("main-"));
 const css = files.filter((f) => f.endsWith(".css"));
 if (!js) throw new Error("no entry bundle");
 
-for (const f of ["icon.svg", "icon-192.png", "icon-512.png", "manifest.webmanifest"]) await cp(join("src", f), join(out, f));
+for (const f of ["icon.svg", "icon-192.png", "icon-512.png", "manifest.webmanifest"]) await cp(join("public", f), join(out, f));
 
 const page = `<!doctype html>
 <html lang="en">
@@ -78,7 +85,7 @@ self.addEventListener("install", (e) => {
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k.startsWith("netgraph-") && k !== CACHE && !k.startsWith("netgraph-shell-")).map((k) => caches.delete(k))))
+    .then((keys) => Promise.all(keys.filter((k) => k.startsWith("netgraph-") && k !== CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", (e) => {

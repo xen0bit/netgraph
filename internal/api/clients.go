@@ -117,6 +117,7 @@ func (s *Server) setClientRoles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.wake.bump(name)
+	s.cfg.Store.PublishFleet("client", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -269,6 +270,7 @@ func (s *Server) clientManifest(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.cfg.Store.PublishFleet("client", name)
 	// The generation is taken before anything is read, so a change made while
 	// this answer is built is one the client's next wait sees.
 	gen := s.wake.gen(name)

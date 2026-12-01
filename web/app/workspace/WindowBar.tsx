@@ -3,7 +3,8 @@
 import { useEffect } from "preact/hooks";
 import { clock, pad2, parseSpan } from "../core/format";
 import { loadRange, range } from "../core/range";
-import { refresh, setLive, setSpan, setWindow, shift, win, zoomOut } from "../core/workspace";
+import { recording, refresh, setLive, stopLive, setSpan, setWindow, shift, win, zoomOut } from "../core/workspace";
+import { startRecorder, stopRecorder } from "../features/recorder/state";
 import { Button, IconButton } from "../ui/Button";
 
 const presets = ["15m", "1h", "6h", "24h", "7d"];
@@ -51,9 +52,12 @@ export function WindowBar() {
         <IconButton icon="chevronRight" label="On half a window (])" id="fwd" onClick={() => shift(1)} />
         <IconButton icon="zoomOut" label="Zoom out (-)" id="zoomout" onClick={zoomOut} />
       </div>
-      <Button id="live" size="sm" class="toggle" aria-pressed={w.live} title="Follow now (l)" onClick={() => (w.live ? setWindow(Date.now(), w.span) : setLive(w.span))}>
+      <Button id="live" size="sm" class="toggle" aria-pressed={w.live} title="Follow now (l)" onClick={() => (w.live ? stopLive() : setLive(w.span))}>
         <span class={`live-dot${w.live ? " on" : ""}`} aria-hidden="true" />
         Live
+      </Button>
+      <Button id="recorder" size="sm" class="toggle" icon="recorder" aria-pressed={recording.value} title="Recorded moments (t)" onClick={() => (recording.peek() ? stopRecorder() : startRecorder())}>
+        Recorder
       </Button>
       {!w.live && <IconButton icon="refresh" label="Refresh (r)" id="refresh" onClick={refresh} />}
     </div>

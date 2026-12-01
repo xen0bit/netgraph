@@ -3,221 +3,209 @@
 package browser
 
 import (
-	"strconv"
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/chromedp"
-
+	"github.com/chromedp/chromedp/kb"
 	"github.com/xen0bit/netgraph/internal/wire"
 )
 
-func TestSensorSettings(t *testing.T) {
-	s := open(t, "tab=sensors", "")
-	s.waitFor("the sensor table", `!!document.querySelector("#t-sensors tbody tr[data-i]")`)
-	s.waitFor("a status", `!!document.querySelector("#t-sensors tbody .badge")`)
-	s.run(chromedp.Click(`#t-sensors tbody tr[data-i]`, chromedp.ByQuery))
-	s.waitFor("its panel", `!document.querySelector("#panel").hidden && document.querySelector("#panel-body").textContent.includes("Settings")`)
-	s.waitFor("the form", `!!document.querySelector("#panel-body [data-fleet-form]")`)
-	s.run(chromedp.SetValue(`#panel-body input[name="flush_s"]`, "9", chromedp.ByQuery))
-	s.run(chromedp.Click(`#panel-body [data-fleet-form] button[type="submit"]`, chromedp.ByQuery))
-	s.waitFor("it saved", `document.querySelector("#panel-body [data-fleet-said]")?.textContent.includes("Saved")`)
-
-	// Settings for every sensor have their own panel.
-	s.run(chromedp.Click(`#panel-body [data-fleet-all]`, chromedp.ByQuery))
-	s.waitFor("the fleet's panel", `document.querySelector("#panel-body").textContent.includes("All sensors")`)
-	s.run(chromedp.SetValue(`#panel-body input[name="active_timeout_s"]`, "45", chromedp.ByQuery))
-	s.run(chromedp.Click(`#panel-body [data-fleet-form] button[type="submit"]`, chromedp.ByQuery))
-	s.waitFor("it saved", `document.querySelector("#panel-body [data-fleet-said]")?.textContent.includes("Saved")`)
-	// And reading them back shows what was saved.
-	s.run(chromedp.Click(`#t-sensors tbody tr[data-i]`, chromedp.ByQuery))
-	s.waitFor("back on the sensor", `!!document.querySelector('#panel-body input[name="flush_s"]')`)
-	s.run(chromedp.Click(`#panel-body [data-fleet-all]`, chromedp.ByQuery))
-	s.waitFor("what was saved", `document.querySelector('#panel-body input[name="active_timeout_s"]')?.value === "45"`)
-	// Clean up for the tests after this one, which share a database.
-	s.run(chromedp.SetValue(`#panel-body input[name="active_timeout_s"]`, "", chromedp.ByQuery))
-	s.run(chromedp.Click(`#panel-body [data-fleet-form] button[type="submit"]`, chromedp.ByQuery))
-	s.waitFor("cleared", `document.querySelector("#panel-body [data-fleet-said]")?.textContent.includes("Saved")`)
+// tokenServer is a server that authenticates, with an ingest token, so
+// machines and edges can enroll; edgeKey also gives it a signing key.
+func tokenServer(t *testing.T, edgeKey bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	tok := filepath.Join(dir, "ingest.token")
+	if err := os.WriteFile(tok, []byte("fleet-ingest-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-token-file", tok}
+	if edgeKey {
+		key := filepath.Join(dir, "edge.key")
+		if out, err := exec.Command(server, "edge", "keygen", "-out", key).CombinedOutput(); err != nil {
+			t.Fatalf("keygen: %v\n%s", err, out)
+		}
+		args = append(args, "-edge-key-file", key)
+	}
+	return startServer(t, args...)
 }
 
-// What a sensor calls itself is its own to choose, so it's text.
-func TestSensorDetailIsText(t *testing.T) {
-	s := open(t, "tab=sensors", "")
-	s.waitFor("the sensor table", `!!document.querySelector("#t-sensors tbody tr[data-i]")`)
-	var injected bool
-	s.run(chromedp.Evaluate(`import("/js/fleet.js").then((m) => {
-		const box = document.createElement("div");
-		const bad = "<img src=x onerror=window.pwned=1>";
-		box.innerHTML = m.sensorDetail({name: bad, version: bad, os: bad, arch: bad, status: bad, problems: [bad], upgrade_to: bad, settable: true, takes_config: true, config: {log_level: bad}, in_effect: {log_level: bad, active_timeout_s: bad}});
-		return !!box.querySelector("img");
-	})`, &injected, awaitPromise))
-	if injected {
-		t.Error("a sensor's own words became markup")
+func postAs(t *testing.T, url, cred string, body any) []byte {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", url, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	if cred != "" {
+		req.Header.Set("Authorization", "Bearer "+cred)
 	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("%s: %s %s", url, resp.Status, out)
+	}
+	return out
 }
 
-// Network names are whatever anyone nearby chooses to broadcast.
-func TestAirspace(t *testing.T) {
-	s := open(t, window()+"&tab=airspace", "")
-	s.waitFor("the empty state", `document.querySelector("#airspace-body").textContent.includes("monitor-mode")`)
-	var out struct {
-		Injected bool `json:"injected"`
-		Bars     int  `json:"bars"`
-		Advice   bool `json:"advice"`
-		Rows     int  `json:"rows"`
+// Adding a machine: a name and roles, then its link (with the commands and a
+// code to scan), shown once; the page sees the machine check in by itself;
+// its page changes its roles and forgets it.
+func TestAddAMachine(t *testing.T) {
+	url := tokenServer(t, false)
+	s := openAt(t, url, "/fleet", watchPage)
+	s.clickNow(`[data-client-add-open]`)
+	s.fill(`form[data-client-add] input[name=name]`, "router-1")
+	s.clickNow(`form[data-client-add] input[value="agent"]`)
+	s.submit(`form[data-client-add]`)
+	s.waitFor("its link, the commands and a code", `(() => { const b = document.querySelector("#client-issued"); if (!b) return false;
+		const u = b.querySelector("[data-onboard-url]").textContent;
+		return b.querySelector("h3").textContent === "Add router-1" && u.startsWith("`+url+`/e/") &&
+			b.textContent.includes("curl -fsSL " + u + " | sudo sh") && b.textContent.includes("netgraph-client run -roles sensor,agent") &&
+			b.querySelector("[data-onboard-qr] svg.qr path").getAttribute("d").length > 100; })()`)
+	s.waitFor("waiting for it", `document.querySelector(".waiting")?.textContent.includes("Waiting for router-1")`)
+
+	// The machine spends the link, and checks in.
+	var link string
+	s.eval(`document.querySelector("[data-onboard-url]").textContent`, &link)
+	token := link[strings.LastIndex(link, "/")+1:]
+	var cred struct{ Credential string }
+	_ = json.Unmarshal(postAs(t, url+"/api/v1/client/enroll", "", map[string]string{"client": "router-1", "token": token}), &cred)
+	postAs(t, url+"/api/v1/client/manifest", cred.Credential, map[string]any{"version": "v1.0.0", "os": "linux", "arch": "amd64", "allowed": []string{"sensor", "agent"}})
+	s.waitFor("it checked in, seen without a reload", `document.querySelector("#clients-body").textContent.includes("router-1 checked in")`)
+	s.waitFor("in the list", `[...document.querySelectorAll("table.clients tr[data-client]")].some((r) => r.dataset.client === "router-1" && r.textContent.includes("linux/amd64"))`)
+
+	// Its page: fewer roles, then forget it.
+	s.clickNow(`table.clients tr[data-client="router-1"]`)
+	s.waitFor("its page", `location.hash === "#/fleet/machines/router-1" && !!document.querySelector("[data-client-roles]")`)
+	s.clickNow(`[data-client-roles] input[value="sensor"]`)
+	s.submit(`[data-client-roles]`)
+	s.waitFor("saved", `document.querySelector("[data-client-roles]").textContent.includes("Saved")`)
+	s.clickNow(`[data-client-forget]`)
+	s.waitFor("asked first", `document.querySelector("#input-dialog").open`)
+	s.clickNow(`#input-dialog-ok`)
+	s.waitFor("forgotten", `location.hash.startsWith("#/fleet") && !location.hash.includes("machines") && ![...document.querySelectorAll("table.clients tr[data-client]")].some((r) => r.dataset.client === "router-1")`)
+	if n := s.dialogs.Load(); n != 0 {
+		t.Errorf("%d native dialogs", n)
 	}
-	s.run(chromedp.Evaluate(`import("/js/airspace.js").then((m) => {
-		const bad = "<img src=x onerror=window.pwned=1>";
-		const box = document.createElement("div");
-		box.innerHTML = m.airspaceHTML({
-			networks: [
-				{ssid: bad, bssid: bad, security: bad, band: bad, channel: 1, signal: -40, clients: [bad], rogue: true, last_seen: Date.now()},
-				{ssid: "", bssid: "02:00:00:00:00:02", band: "2.4 GHz", channel: 3, signal: 0, last_seen: Date.now()},
-			],
-			channels: [
-				{band: "2.4 GHz", channel: 1, networks: 1, clients: 1, strongest: -40, overlapping: 1},
-				{band: "2.4 GHz", channel: 3, networks: 1, clients: 0, overlapping: 1},
-				{band: bad, channel: 36, networks: 1, clients: 0},
-			],
-			gaps: [bad],
-		});
-		return {injected: !!box.querySelector("img"), bars: box.querySelectorAll(".air-bar").length, advice: box.textContent.includes("has the fewest"), rows: box.querySelectorAll("tbody tr").length};
-	})`, &out, awaitPromise))
-	if out.Injected {
-		t.Error("a network's name became markup")
-	}
-	if out.Bars != 3 || !out.Advice || out.Rows != 2 {
-		t.Errorf("%+v", out)
-	}
+	s.noneBad()
 }
 
-// Click a connection on the map, deny it, and the policy says what would stop.
-func TestPolicyFromTheMap(t *testing.T) {
-	s := open(t, window(), "")
-	s.run(chromedp.Evaluate(`localStorage.removeItem("netgraph.policy.draft")`, nil))
-	s.waitFor("the map", nodesDrawn)
-	s.settle()
-	s.waitFor("edges to be placed", `[...document.querySelector("#diagram").__map.edges.values()].some((d) => d.c)`)
-	x, y := s.point(edgePoint)
-	s.run(chromedp.MouseClickXY(x, y))
-	s.waitFor("the edge panel", `!!document.querySelector('#panel-body [data-policy="deny"]')`)
-	s.run(chromedp.Click(`#panel-body [data-policy="deny"]`, chromedp.ByQuery))
-	s.waitFor("it to say what stops", `document.querySelector("#status").textContent.includes("in the policy")`)
-	s.run(chromedp.Evaluate(`document.querySelector('.tabs [data-area="rules"]')?.click()`, nil))
-	s.waitFor("Policy under Rules", `!!document.querySelector('#subtabs [data-tab="policy"]')`)
-	s.run(chromedp.Click(`#subtabs [data-tab="policy"]`, chromedp.ByQuery))
-	s.waitFor("the rule", `document.querySelector('#policy-body tr[data-rule] [data-r="action"]')?.value === "deny"`)
-	s.waitFor("the impact", `/\d+ blocked/.test(document.querySelector("#policy-impact").textContent)`)
-	var blocked float64
-	s.eval(`Number(/(\d+) blocked/.exec(document.querySelector("#policy-impact").textContent)[1])`, &blocked)
-	if blocked == 0 {
-		t.Error("denying a connection on the map stopped nothing")
-	}
-	// Changing it re-simulates, and the draft survives a reload.
-	s.run(chromedp.SetValue(`#policy-body tr[data-rule] [data-r="action"]`, "allow", chromedp.ByQuery))
-	s.eval(`document.querySelector('#policy-body tr[data-rule] [data-r="action"]').dispatchEvent(new Event("change", {bubbles: true}))`, nil)
-	s.waitFor("the impact to change", `/^0 blocked/.test(document.querySelector("#policy-impact").textContent)`)
+// An edge: enrolled with its token shown once; its listeners written as
+// forms (a certificate is a file's content, held as a value, never markup)
+// and signed; the JSON view; invalid JSON refused before anything's signed.
+func TestEdgeAndListeners(t *testing.T) {
+	url := tokenServer(t, true)
+	s := openAt(t, url, "/fleet/edges", watchPage)
+	s.fill(`[data-edge-enroll-form] input[name=name]`, "branch-1")
+	s.submit(`[data-edge-enroll-form]`)
+	s.waitFor("its token, once", `(() => { const b = document.querySelector("#edge-issued"); return !!b && b.textContent.includes("enroll.token") && b.textContent.includes("netgraph-edge-controller-key:"); })()`)
+	s.waitFor("in the list", `!!document.querySelector('table.edges tr[data-edge="branch-1"]')`)
+	s.clickNow(`table.edges tr[data-edge="branch-1"]`)
+	s.waitFor("its page", `location.hash === "#/fleet/edges/branch-1" && !!document.querySelector("[data-edge-listeners]")`)
+	s.clickNow(`[data-edge-listeners]`)
+	s.waitFor("the editor", `location.hash === "#/vpn/listeners/branch-1" && !!document.querySelector("[data-listener-add]")`)
+	s.clickNow(`[data-listener-add]`)
+	card := `[data-listener="0"]`
+	s.fill(card+` input[name=name]`, "ssl")
+	s.fill(card+` select[name=protocol]`, "anyconnect")
+	s.waitFor("what it can do", `document.querySelector('`+card+` [data-listener-hint]').textContent.includes("AnyConnect")`)
+	s.clickNow(card + ` input[name=managed_clients]`)
+	s.fill(card+` input[name=share_port]`, "443")
+	s.fill(card+` input[name=share_names]`, "vpn.example")
+	s.fill(card+` textarea[name=options]`, "port = 8443\npool = 10.11.0.0/24\ntun = ac-ssl")
+	s.fill(card+` input[name=file_key]`, "cert")
+	s.clickNow(card + ` [data-listener-add-file]`)
+	s.fill(card+` [data-file="cert"] textarea`, `<img src=x onerror="window.pwned=1">`)
+	s.submit(`[data-edge-save="branch-1"]`)
+	s.waitFor("signed", `document.querySelector("#edge-said").textContent.startsWith("Signed version")`)
 	s.run(chromedp.Reload())
-	s.waitFor("the draft back", `document.querySelector('#policy-body tr[data-rule] [data-r="action"]')?.value === "allow"`)
-	s.run(chromedp.Click(`[data-policy-clear]`, chromedp.ByQuery))
-	s.waitFor("it cleared", `!document.querySelector('#policy-body tr[data-rule]')`)
+	s.waitFor("kept", `document.querySelector('[data-listener="0"] input[name=name]')?.value === "ssl" && document.querySelector('[data-listener="0"] [data-file="cert"] textarea')?.value.includes("<img")`)
+	var bad bool
+	s.eval(`!!document.querySelector("main img") || !!window.pwned`, &bad)
+	if bad {
+		t.Fatal("a listener's file became markup")
+	}
+	s.clickNow(`[data-listener-view]`)
+	s.waitFor("as JSON", `document.querySelector("[data-listener-json]")?.value.includes('"managed_clients": true')`)
+	s.fill(`[data-listener-json]`, "[{not json")
+	s.submit(`[data-edge-save="branch-1"]`)
+	s.waitFor("refused", `document.querySelector("#edge-said").textContent.length > 0 && !document.querySelector("#edge-said").textContent.startsWith("Signed")`)
+	s.noneBad()
 }
 
-func TestPolicyLearnAndExport(t *testing.T) {
-	s := open(t, window()+"&tab=policy", "")
-	s.run(chromedp.Evaluate(`localStorage.removeItem("netgraph.policy.draft")`, nil))
-	s.run(chromedp.Reload())
-	s.waitFor("the builder", `document.querySelectorAll('#policy-learn option').length > 1`)
-	s.run(chromedp.Evaluate(`(() => {
-		const sel = document.querySelector('#policy-learn select');
-		sel.value = [...sel.options].find((o) => o.value.includes("3c:22:fb")).value;
-	})()`, nil))
-	s.run(chromedp.Click(`#policy-learn button[type="submit"]`, chromedp.ByQuery))
-	s.waitFor("what it learned", `document.querySelectorAll('#policy-body tr[data-rule]').length > 0 && document.querySelector("#policy-gaps").textContent.includes("connections")`)
-	s.waitFor("the simulation", `/\d+ blocked/.test(document.querySelector("#policy-impact").textContent)`)
-	var egress string
-	s.eval(`document.querySelector('[data-p="egress"]').value`, &egress)
-	if egress != "deny" {
-		t.Errorf("learned, but the default is %q", egress)
-	}
-	for _, c := range []struct{ format, want string }{
-		{"nftables", "table inet netgraph"}, {"openwrt", "config rule"}, {"opnsense", "<filter>"},
-	} {
-		s.run(chromedp.SetValue(`[data-p="format"]`, c.format, chromedp.ByQuery))
-		s.run(chromedp.Click(`[data-policy-export]`, chromedp.ByQuery))
-		s.waitFor(c.format, `document.querySelector("#policy-config").value.includes(`+strconv.Quote(c.want)+`)`)
-	}
-	// Editing after exporting mustn't leave a stale export on screen.
-	s.run(chromedp.Evaluate(`(() => { const e = document.querySelector('[data-p="ingress"]'); e.value = "allow"; e.dispatchEvent(new Event("change", {bubbles: true})); })()`, nil))
-	s.waitFor("the old export gone", `document.querySelector("#policy-config").hidden`)
-	s.run(chromedp.Click(`[data-policy-clear]`, chromedp.ByQuery))
+// VPN users: added with a password typed once, disabled, deleted after asking.
+func TestVPNUsers(t *testing.T) {
+	url := tokenServer(t, true)
+	s := openAt(t, url, "/vpn/users", watchPage)
+	s.fill(`[data-vpnuser-form] input[name=name]`, "carol")
+	s.fill(`[data-vpnuser-form] input[name=password]`, "a-long-password")
+	s.fill(`[data-vpnuser-form] input[name=groups]`, "remote, engineering")
+	s.submit(`[data-vpnuser-form]`)
+	s.waitFor("carol", `[...document.querySelectorAll("table.vpn-users tr")].some((r) => r.textContent.includes("carol") && r.textContent.includes("remote"))`)
+	s.clickNow(`[data-vpnuser-toggle="carol"]`)
+	s.waitFor("disabled", `[...document.querySelectorAll("table.vpn-users tr")].some((r) => r.textContent.includes("carol") && r.textContent.includes("Disabled"))`)
+	s.clickNow(`[data-vpnuser-delete="carol"]`)
+	s.clickNow(`#input-dialog-ok`)
+	s.waitFor("gone", `![...document.querySelectorAll("table.vpn-users tr")].some((r) => r.textContent.includes("carol"))`)
+	s.noneBad()
 }
 
-// A device's label reaches the page in the policy too.
-func TestPolicyIsText(t *testing.T) {
-	s := open(t, window()+"&tab=policy", "")
-	s.waitFor("the builder", `!!document.querySelector("#policy-learn")`)
-	var injected bool
-	s.run(chromedp.Evaluate(`import("/js/policy.js").then((m) => {
-		const bad = '"><img src=x onerror=window.pwned=1>';
-		const box = document.createElement("div");
-		const p = m.emptyPolicy();
-		p.rules = [{name: bad, from: bad, to: bad, ports: [bad], action: "deny"}];
-		box.innerHTML = m.policyHTML(p, [{id: bad, label: bad, ips: [bad]}]) + m.impactHTML({summary: {}, blocked: [{device_name: bad, destination: bad, port: bad, reason: bad, rule: bad}], gaps: [bad]});
-		return !!box.querySelector("img");
-	})`, &injected, awaitPromise))
-	if injected {
-		t.Error("a label became markup")
+// The VPN sessions an edge reported, as text: a username is whatever a
+// client sent. Its details offer its address's connections.
+func TestVPNSessions(t *testing.T) {
+	at := time.UnixMilli(dataEnd - 20*60_000).UTC()
+	user := `alice<img src=x onerror="window.pwned=1">`
+	ingestAs(t, "edge-journey", []wire.Event{
+		{Seq: 1, Type: wire.TypeVPNSession, TS: at, VPNSession: &wire.VPNSession{
+			Listener: "remote", Protocol: "ikev2", ID: 1, Open: true, Auth: "eap-mschapv2", User: user,
+			Addrs: []netip.Prefix{netip.MustParsePrefix("10.11.11.7/32")}, Outer: netip.MustParseAddrPort("198.51.100.9:4500"),
+		}},
+		{Seq: 2, Type: wire.TypeVPNSession, TS: at.Add(time.Minute), VPNSession: &wire.VPNSession{
+			Listener: "remote", Protocol: "ikev2", ID: 1, Open: false, Reason: "unreachable", User: user,
+			Addrs: []netip.Prefix{netip.MustParsePrefix("10.11.11.7/32")},
+		}},
+	})
+	s := open(t, "/vpn?"+window(), watchPage)
+	row := `[...document.querySelectorAll("#t-sessions tbody tr[data-i]")].find((r) => r.textContent.includes("alice<img"))`
+	s.waitFor("the session as text", `(() => { const r = `+row+`; return !!r && r.textContent.includes("eap-mschapv2") && r.textContent.includes("Unreachable"); })()`)
+	s.waitFor("opened", `(() => { const r = `+row+`; if (r) r.click(); return !!r; })()`)
+	s.waitFor("its details", `(() => { const p = document.querySelector("#panel-body"); return !!p && p.textContent.includes("proved their password through EAP") && !!p.querySelector('[data-vpn-filter="ip:10.11.11.7"]'); })()`)
+	var bad bool
+	s.eval(`!!document.querySelector("main img, #panel img") || !!window.pwned`, &bad)
+	if bad {
+		t.Fatal("a username became markup")
 	}
-	// A rule it can't name precisely isn't made broader instead.
-	var made bool
-	s.run(chromedp.Evaluate(`import("/js/policy.js").then((m) => {
-		const p = m.emptyPolicy();
-		return m.addEdge(p, {from: "device:aa:bb:cc:00:00:01", to: "others:rest"}, "deny", (x) => x) !== null || p.rules.length > 0 || p.zones.length > 0;
-	})`, &made, awaitPromise))
-	if made {
-		t.Error("a rule was made for an end it can't name")
-	}
+	s.noneBad()
 }
 
-func TestSettingsSaysAboutTheArchive(t *testing.T) {
-	s := open(t, "tab=settings", "")
-	s.waitFor("what it says", `document.querySelector("#settings-archive")?.textContent.startsWith("Off.")`)
-}
-
-// A sensor that's gone can be forgotten from its panel, after asking: it leaves
-// the list, and comes back if it reports again.
-func TestForgetASensor(t *testing.T) {
-	hello := func(seq uint64) []wire.Event {
-		return []wire.Event{{Seq: seq, Type: wire.TypeHello, TS: time.Now(), Hello: &wire.Hello{Name: "retired", Version: "v0.0.1", OS: "linux", Arch: "mipsle"}}}
-	}
-	ingestAs(t, "retired", hello(1))
-	s := open(t, "tab=sensors", "")
-	row := `[...document.querySelectorAll("#t-sensors tbody tr[data-i]")].find((r) => r.textContent.includes("retired"))`
-	s.waitFor("the sensor", `(() => { const r = `+row+`; if (r) r.click(); return !!r; })()`)
-	s.waitFor("Forget in its panel", `!!document.querySelector("#panel-body [data-fleet-forget]")`)
-	s.run(chromedp.Click(`#panel-body [data-fleet-forget]`, chromedp.ByQuery))
-	s.waitFor("the confirmation", `document.querySelector("#input-dialog").open && document.querySelector("#input-dialog-title").textContent.includes("retired")`)
-	s.run(chromedp.Click(`#input-dialog-ok`, chromedp.ByQuery))
-	s.waitFor("it gone", `document.querySelector("#panel").hidden && !(`+row+`)`)
-
-	ingestAs(t, "retired", hello(2))
-	s.run(chromedp.Evaluate(`document.querySelector("#refresh").click()`, nil))
-	s.waitFor("back when it reports", `!!(`+row+`)`)
-}
-
-// Host agents are listed under Fleet, each with a panel that can forget it.
-func TestAgentsUnderFleet(t *testing.T) {
-	s := open(t, "tab=agents", "")
-	s.waitFor("Agents under Fleet", `!document.querySelector("#view-agents").hidden && document.querySelector('.tabs [data-area="fleet"]').getAttribute("aria-selected") === "true"`)
-	var injected bool
-	s.run(chromedp.Evaluate(`import("/js/fleet.js").then((m) => {
-		const box = document.createElement("div");
-		const bad = "<img src=x onerror=window.pwned=1>";
-		box.innerHTML = m.agentDetail({name: bad, host: bad, os: bad, arch: bad, version: bad, upgrade_to: bad, capabilities: [bad]});
-		return !!box.querySelector("img") || !box.querySelector("[data-agent-forget]");
-	})`, &injected, awaitPromise))
-	if injected {
-		t.Error("an agent's own words became markup, or it can't be forgotten")
-	}
+// Sensors and agents: the capture's sensor is listed and opens; the fleet's
+// settings for every sensor are a form.
+func TestSensors(t *testing.T) {
+	s := open(t, "/fleet/sensors?"+window(), watchPage)
+	s.waitFor("a sensor", `document.querySelectorAll("#t-sensors tbody tr[data-i]").length > 0`)
+	s.clickNow(`#t-sensors tbody tr[data-i]`)
+	s.waitFor("its details", `location.hash.includes("open=sensor%3A") && !!document.querySelector("#panel h2")`)
+	s.run(chromedp.KeyEvent(kb.Escape))
+	s.waitFor("closed", `!document.querySelector("#panel")`)
+	s.clickNow(`[data-fleet-all]`)
+	s.waitFor("settings for all", `!!document.querySelector("#panel [data-fleet-form]")`)
+	s.fill(`#panel [data-fleet-form] select[name=log_level]`, "debug")
+	s.submit(`#panel [data-fleet-form]`)
+	s.waitFor("saved", `document.querySelector("#fleet-said").textContent.startsWith("Saved")`)
+	s.run(chromedp.Evaluate(`location.hash = "#/fleet/agents?`+window()+`"`, nil))
+	s.waitFor("agents", `!!document.querySelector("#t-agents")`)
+	s.noneBad()
 }

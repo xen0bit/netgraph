@@ -64,7 +64,7 @@ func TestWhatAChangeAffects(t *testing.T) {
 			return r.All && len(r.Packages) == len(graph) && r.Release && r.Docker && slices.Equal(r.Shards, []string{"*"})
 		}},
 		{"CI itself runs everything", []string{".github/workflows/ci.yml"}, func(r Result) bool { return r.All }},
-		{"the web UI", []string{"web/src/js/vpn.js"}, func(r Result) bool { return r.Web && r.Lab && !r.Sensor }},
+		{"the web UI", []string{"web/app/features/vpn/Sessions.tsx"}, func(r Result) bool { return r.Web && r.Lab && !r.Sensor }},
 		{"the edge lab's images", []string{"vpn/tests/interop/openconnect/Dockerfile"}, func(r Result) bool {
 			return r.EdgeLab && slices.Equal(r.Shards, []string{"anyconnect"})
 		}},

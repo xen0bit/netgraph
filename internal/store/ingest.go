@@ -469,6 +469,7 @@ func (g *ingester) event(ctx context.Context, sid int64, sensor, boot string, ev
 		}
 	case wire.TypeVPNSession:
 		if ev.VPNSession != nil {
+			g.live = append(g.live, LiveEvent{Type: "session", TS: ts, Label: ev.VPNSession.User})
 			return g.vpnSession(ctx, sid, boot, ts, ev.VPNSession)
 		}
 	}

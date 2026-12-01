@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Device types. These names are also the map's icon names (web/src/js/map/icons.js).
+// Device types. These names are also the map's icon names (web/app/map/icons.js).
 const (
 	Unknown  = ""
 	Router   = "router"
