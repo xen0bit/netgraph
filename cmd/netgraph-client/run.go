@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -65,6 +66,8 @@ type supervisor struct {
 	health map[string]*roleHealth
 	// edgeKey is the controller key the last manifest carried, for an edge.
 	edgeKey string
+	// ranChanged is set when the last poll changed what runs, unreported.
+	ranChanged bool
 
 	// exe is the client's own binary, which it updates unless noSelfUpdate;
 	// restart is set once it has, to stop what runs and start as the new one.
@@ -73,6 +76,10 @@ type supervisor struct {
 	restart      bool
 	restartErr   error // what putting a previous client back left to say
 }
+
+// reportSoon is when a client that changed what it runs reports it, rather
+// than at the server's next poll. A variable for tests.
+var reportSoon = 5 * time.Second
 
 // testPoll, set by tests, replaces the server's poll interval.
 var testPoll time.Duration
@@ -152,6 +159,11 @@ func (s *supervisor) run(ctx context.Context) error {
 				poll = testPoll
 			}
 			next = time.Now().Add(poll)
+			if err == nil && s.ranChanged {
+				// Say so soon, not at the next poll: a person who just
+				// installed this, or changed its roles, is waiting to see it.
+				next = time.Now().Add(min(poll, reportSoon))
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -175,10 +187,8 @@ func (s *supervisor) run(ctx context.Context) error {
 // once asks the server what to run, and makes it so.
 func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
 	p := platform()
-	rep := clientproto.Report{Version: buildinfo.Version, OS: p.OS, Arch: p.Arch, ARM: p.ARM, Allowed: s.allowed, Running: map[string]string{}}
-	for r, pr := range s.procs {
-		rep.Running[r] = pr.version
-	}
+	rep := clientproto.Report{Version: buildinfo.Version, OS: p.OS, Arch: p.Arch, ARM: p.ARM, Allowed: s.allowed, Running: s.running()}
+	s.ranChanged = false
 	if s.vpn != nil {
 		rep.VPNKey, rep.VPNCSR, rep.VPNSecretSum = s.vpn.public, s.vpn.csr, clientproto.SecretSum(s.vpn.secret)
 	}
@@ -288,7 +298,17 @@ func (s *supervisor) once(ctx context.Context) (time.Duration, error) {
 			s.fallBack(ctx, r, v)
 		}
 	}
+	s.ranChanged = !maps.Equal(rep.Running, s.running())
 	return poll, nil
+}
+
+// running is each role this client runs, and the version.
+func (s *supervisor) running() map[string]string {
+	out := make(map[string]string, len(s.procs))
+	for r, pr := range s.procs {
+		out[r] = pr.version
+	}
+	return out
 }
 
 // start runs a role's binary, from memory where the platform allows.
@@ -346,10 +366,16 @@ func (s *supervisor) argv(role string) ([]string, []string, error) {
 		if err := os.WriteFile(filepath.Join(dir, "credential"), []byte(s.state.Credential), 0o600); err != nil {
 			return nil, nil, err
 		}
+		// netgraph-edge reads the controller's key from a file, as it does
+		// when run by hand: the key the manifest carried, written next to it.
+		keyFile := filepath.Join(dir, "controller.pub")
+		if err := os.WriteFile(keyFile, []byte(s.edgeKey+"\n"), 0o600); err != nil {
+			return nil, nil, err
+		}
 		if s.state.Insecure {
 			common = append(common, "-insecure-skip-verify")
 		}
-		return append(append([]string{"run", "-controller-key", s.edgeKey, "-state-dir", dir}, common...), extra...), nil, nil
+		return append(append([]string{"run", "-controller-key", keyFile, "-state-dir", dir}, common...), extra...), nil, nil
 	case "vpn":
 		if s.vpnProto == "wireguard" {
 			return append([]string{"connect", "wireguard", "-config", s.vpn.configPath(), "-full-tunnel=false"}, extra...), nil, nil

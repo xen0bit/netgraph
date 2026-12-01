@@ -225,6 +225,7 @@ make browser      # when touching the web UI
 make lab          # when touching capture, decoding, ingest, queries or the web UI
 make vpn.interop VPN_RUN='<cells>'  # when touching vpn/ protocols (Docker)
 make edge.lab     # when touching the edge, vpn/ sessions or their ingest (Docker)
+make e2e.lab      # when touching onboarding, netgraph-client, or the Fleet UI (Docker, Chrome)
 ```
 
 `make test` also runs `go test ./vpn/...` a second time without `-race`, for

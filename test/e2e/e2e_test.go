@@ -182,7 +182,17 @@ func TestEndToEnd(t *testing.T) {
 	if goruntime.GOARCH != "amd64" {
 		t.Skip("the release here is linux/amd64")
 	}
-	work = t.TempDir()
+	// Not t.TempDir: with E2E_KEEP the containers outlive the test, and
+	// they mount this.
+	var err0 error
+	if work, err0 = os.MkdirTemp("", "netgraph-e2e-"); err0 != nil {
+		t.Fatal(err0)
+	}
+	if os.Getenv("E2E_KEEP") == "" {
+		t.Cleanup(func() { _ = os.RemoveAll(work) })
+	} else {
+		t.Logf("the lab's files: %s", work)
+	}
 	privText, pubText, err := release.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -252,6 +262,11 @@ func TestEndToEnd(t *testing.T) {
 	defer cancel()
 	ctx, cancel = chromedp.NewContext(ctx)
 	defer cancel()
+	// The first Run starts the browser, bound to its context: give it the
+	// test's, not a call's timeout, or the tab closes with that call.
+	if err := chromedp.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
 	ui := &browser{t: t, ctx: ctx}
 	ui.run(chromedp.Navigate(base + "/#tab=clients"))
 
@@ -300,7 +315,8 @@ func TestEndToEnd(t *testing.T) {
 		return !!f && f.listener.value === "ssl" && f.endpoint.value === "vpn.e2e.example:443"; })()`)
 	ui.eval(`(() => { const f = document.querySelector("#panel-body [data-client-vpn]"); f.routes.value = "10.79.0.0/24"; f.requestSubmit(); return true; })()`)
 	ui.wait("connected", `document.querySelector("#panel-body")?.textContent.includes("as laptop@client")`)
-	waitFor(t, "the laptop to reach the network behind the edge", 3*time.Minute, func() bool {
+	// The client hears of it at its next poll: up to five minutes.
+	waitFor(t, "the laptop to reach the network behind the edge", 7*time.Minute, func() bool {
 		_, err := composeErr("exec", "-T", "laptop", "ping", "-c1", "-W1", "10.79.0.30")
 		return err == nil
 	})
@@ -338,7 +354,8 @@ func TestEndToEnd(t *testing.T) {
 // client: the boxes have no init system for the installer's service.
 func onboard(t *testing.T, box, link string) {
 	t.Helper()
-	compose(t, "exec", "-T", box, "sh", "-c", "curl -fsSL "+link+" | sh")
+	// To a file first: piped, a failed download is an empty script that succeeds.
+	compose(t, "exec", "-T", box, "sh", "-c", "curl -fsSL -o /tmp/install.sh "+link+" && sh /tmp/install.sh")
 	compose(t, "exec", "-d", box, "sh", "-c", "/var/lib/netgraph-client/bin/run.sh >/tmp/client.log 2>&1")
 }
 
@@ -375,7 +392,9 @@ func (b *browser) wait(what, js string) {
 			var page string
 			ctx, cancel := context.WithTimeout(b.ctx, 10*time.Second)
 			defer cancel()
-			_ = chromedp.Run(ctx, chromedp.Evaluate(`location.href + "\n" + document.body.innerText.slice(0, 1500)`, &page))
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`location.href + "\n" + document.body.innerText.slice(0, 1500)`, &page)); err != nil {
+				page = "(couldn't read it: " + err.Error() + ")"
+			}
 			b.t.Logf("the page:\n%s", page)
 		}
 	}()
@@ -409,7 +428,8 @@ func (b *browser) addClient(name, role string) string {
 	b.eval(fmt.Sprintf(`(() => { const f = document.querySelector("[data-client-add]"); f.name.value = %q;
 		f.querySelectorAll("input[type=checkbox]").forEach((c) => { c.checked = c.value === %q; });
 		f.requestSubmit(); return true; })()`, name, role))
-	b.wait("the onboarding link", `!!document.querySelector("#client-issued [data-onboard-url]")?.textContent`)
+	// The box keeps the last machine's link until this one's replaces it.
+	b.wait("the onboarding link", fmt.Sprintf(`document.querySelector("#client-issued h3")?.textContent === %q && !!document.querySelector("#client-issued [data-onboard-url]")?.textContent`, "Add "+name))
 	var link string
 	b.run(chromedp.Evaluate(`document.querySelector("#client-issued [data-onboard-url]").textContent`, &link))
 	return link
