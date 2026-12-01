@@ -68,3 +68,32 @@ func TestTheVPNRoleConnectsWithAProfile(t *testing.T) {
 		t.Error("a file option that's a path was written")
 	}
 }
+
+// netgraph-edge reads -controller-key as a file, as when run by hand: the
+// client writes the key the manifest carried and passes its path, never the key.
+func TestEdgeRoleGetsTheControllerKeyAsAFile(t *testing.T) {
+	const key = "netgraph-edge-controller-key:t0Td2XfMEAaHcnoKdJCt0psKL5bCnPEL0rKGtKiw+RA="
+	sup := &supervisor{log: slog.New(slog.NewTextHandler(io.Discard, nil)), edgeKey: key,
+		state: state{Dir: t.TempDir(), Server: "https://ng.example", Name: "edge-1", Credential: "cred"}}
+	args, _, err := sup.argv("edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.Index(args, "-controller-key")
+	if i < 0 || i+1 >= len(args) {
+		t.Fatalf("no -controller-key in %q", args)
+	}
+	if !filepath.IsAbs(args[i+1]) {
+		t.Fatalf("-controller-key %q is not a file's path", args[i+1])
+	}
+	b, err := os.ReadFile(args[i+1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(b)) != key {
+		t.Fatalf("the key file holds %q", b)
+	}
+	if cred, _ := os.ReadFile(filepath.Join(sup.state.Dir, "edge", "credential")); string(cred) != "cred" {
+		t.Fatalf("the credential file holds %q", cred)
+	}
+}

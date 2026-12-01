@@ -323,3 +323,71 @@ func TestEnrollFromAnOnboardingURL(t *testing.T) {
 		t.Errorf("under a prefix: %q %q %v", b, tk, err)
 	}
 }
+
+// A client that starts a role says so within seconds, not at the server's
+// next poll (minutes): a person who just ran an onboarding link is watching
+// Fleet for it.
+func TestAStartedRoleIsReportedSoon(t *testing.T) {
+	work := t.TempDir()
+	good := filepath.Join(work, "good")
+	if err := os.WriteFile(good+".go", []byte("package main\nimport \"time\"\nfunc main() { time.Sleep(time.Hour) }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "build", "-o", good, good+".go")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	privText, pubText, _ := release.GenerateKey()
+	priv, _ := release.ParsePrivateKey(privText)
+	saved, savedSoon := release.Keys, reportSoon
+	release.Keys, reportSoon = []string{pubText}, 300*time.Millisecond
+	t.Cleanup(func() { release.Keys, reportSoon = saved, savedSoon })
+
+	ds := &dist.Store{Dir: filepath.Join(work, "dist"), Keys: []string{pubText}}
+	b, _ := os.ReadFile(good)
+	files := map[string][]byte{"netgraph-agent_1.0.0_linux_" + runtime.GOARCH + ".tar.gz": tarGz(t, "netgraph-agent", b)}
+	m, err := release.Build("1.0.0", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(m)
+	files[dist.ManifestFile], files[dist.SignatureFile] = raw, release.Sign(priv, raw)
+	if _, err := ds.Add(func(n string) ([]byte, error) { return files[n], nil }, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(work, "ng.db"), store.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := httptest.NewServer(api.New(api.Config{Store: st, IngestToken: "ingest", ReadToken: "read", AdminToken: "admin", Dist: ds}))
+	defer srv.Close()
+	if err := st.IssueClientEnrollment(context.Background(), "box", []string{"agent"}, sha256Sum("t")); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(work, "state")
+	if err := runEnroll([]string{"-server", srv.URL, "-name", "box", "-token", "t", "-state-dir", stateDir}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := loadState(stateDir)
+	c, _ := newConn(s.Server, "", false)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	// No testPoll: the server's own interval, minutes.
+	sup := &supervisor{log: slog.New(slog.NewTextHandler(io.Discard, nil)), conn: c, state: s, allowed: []string{"agent"}, noSelfUpdate: true}
+	done := make(chan error, 1)
+	go func() { done <- sup.run(ctx) }()
+	for {
+		cl, _ := st.Clients(context.Background())
+		if len(cl) == 1 && cl[0].Running["agent"] == "1.0.0" {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("the client didn't report the role it started")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}

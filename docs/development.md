@@ -32,6 +32,7 @@
 | `web/` | the browser UI (`src/`; `make web.build` assembles `dist/`) |
 | `test/lab` | the Docker lab |
 | `test/edge` | the edge lab: a real WireGuard client through `netgraph-edge` (`make edge.lab`) |
+| `test/e2e` | end to end through the web UI: onboarding links, a listener, a VPN, a session, forgetting (`make e2e.lab`) |
 | `vpn/` | veepin: sixteen VPN protocols, client and server, in pure Go, the `netgraph-edge` data plane. Its own `AGENTS.md`, `README.md` and `doc/`; Docker interop cells in `vpn/tests/interop` (`make vpn.interop`); `vpn/nm` is a separate module (the NetworkManager plugin) |
 | `deploy/`, `packaging/` | Dockerfiles, compose files, systemd units, OpenWrt init |
 
@@ -66,6 +67,7 @@ make lint          # gofmt, go vet (all tag sets), golangci-lint
 make fuzz          # every Fuzz target for FUZZTIME (20s)
 make browser       # the web UI's journeys in a local headless Chrome, no Docker ($NETGRAPH_CHROME)
 make lab           # the Docker lab (below)
+make e2e.lab       # end to end through the web UI, against a release it signs (Docker, Chrome)
 NETGRAPH_SCALE=1 go test -run TestScale -v ./internal/store/   # load test with timings
 ```
 

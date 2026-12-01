@@ -138,7 +138,9 @@ Behind a private CA, give `enroll` the `-ca-file`; `run` uses the one it kept.
 
 Every five minutes, and at start, the client reports what it runs and what it
 allows, and the server answers with its roles and the release to run them
-from. For each role the client:
+from. When that changes what it runs, it reports again within seconds, so
+Fleet shows a role running as soon as it is; a change made on the server
+reaches the client at its next poll. For each role the client:
 
 - fetches the archive for its own platform (an ARMv5 router gets the v5 build)
   from the server;
