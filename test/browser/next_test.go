@@ -52,12 +52,13 @@ func TestNextShell(t *testing.T) {
 	s.waitFor("the next tab", `location.hash === "#/fleet/edges" && document.activeElement?.dataset.tab === "edges"`)
 
 	// A first-UI link is rewritten to where it lives now, keeping its window.
-	s.run(chromedp.Evaluate(`location.hash = "#tab=flows&from=1000&to=2000"`, nil))
-	s.waitFor("the old link", `location.hash === "#/activity?from=1000&to=2000"`)
+	s.run(chromedp.Evaluate(`location.hash = "#tab=pulse&from=1000&to=2000"`, nil))
+	s.waitFor("the old link", `location.hash === "#/activity/live?from=1000&to=2000"`)
 	// A view not yet built here links to the same one in the first UI.
 	var classic string
+	s.waitFor("the way to the first UI", `!!document.querySelector(".empty a.btn")`)
 	s.eval(`document.querySelector(".empty a.btn").getAttribute("href")`, &classic)
-	if !strings.HasPrefix(classic, "../#") || !strings.Contains(classic, "tab=flows") || !strings.Contains(classic, "from=1000") {
+	if !strings.HasPrefix(classic, "../#") || !strings.Contains(classic, "tab=pulse") || !strings.Contains(classic, "from=1000") {
 		t.Errorf("the link to the first UI: %q", classic)
 	}
 

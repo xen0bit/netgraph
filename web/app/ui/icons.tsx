@@ -27,6 +27,8 @@ const paths = {
   user: "M20 21a8 8 0 10-16 0M12 13a4 4 0 100-8 4 4 0 000 8z",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
   plus: "M12 5v14M5 12h14",
+  zoomOut: "M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-5-5M8 11h6",
+  refresh: "M20 11a8 8 0 10-2.3 5.7M20 4v7h-7",
   info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 8h.01",
   warning: "M12 3l9 16H3L12 3zM12 10v4M12 17h.01",
   error: "M12 21a9 9 0 100-18 9 9 0 000 18zM15 9l-6 6M9 9l6 6",
