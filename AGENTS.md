@@ -204,8 +204,14 @@ and SoftEther listeners need the secret itself, so the server keeps that one, ra
 machine, as it keeps a preshared key; never a person's password. Signing runs inside the edge's
 write and only reads, so the CA and its list are made before it (`ensureVPNCA`, `ensureVPNCRL`).
 
-Planned, not yet in force: nothing past TLS and a protocol's own handshake is
-reachable before authentication. AI stays read-only over all of it.
+**Nothing past TLS and a protocol's own handshake is reachable before
+authentication.** A TLS protocol answers only its login (and the static pages a stock
+client needs to reach it), and holds no address or session until the login succeeds:
+`TestNothingPastTheLoginWithoutAuthenticating` (anyconnect, gp, fortinet),
+`TestServerDropsIPBeforeAuthentication` (sstp), and pulse and softether allocate only after
+their own auth. Every password check goes through `userdb.Check`, which spends a bcrypt
+verification on an unknown user too, so a refusal doesn't say which names exist. AI stays
+read-only over all of it.
 
 ## Checks before a commit
 
