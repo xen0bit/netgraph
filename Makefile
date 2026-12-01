@@ -182,6 +182,11 @@ edge.lab:
 onboard.lab:
 	cd test/onboard && $(GO) test -tags onboardlab -count=1 -v -timeout 15m .
 
+## e2e.lab: netgraph end to end through the web UI: onboard an edge and a laptop, a listener, a VPN, a session, forget (Docker, Chrome)
+.PHONY: e2e.lab
+e2e.lab: web.build
+	cd test/e2e && $(GO) test -tags e2elab -count=1 -v -timeout 30m .
+
 ## vpn.interop: vpn/'s protocol cells against real peers, in Docker (slow; VPN_RUN=regexp)
 VPN_RUN ?= .
 .PHONY: vpn.interop
