@@ -112,12 +112,18 @@ jobs:
         with:
           go-version: "1.27.0"
           cache: true
+      # The web UI is built with bun (web/package.json, web/bun.lock).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then
             echo "::error::gofmt found unformatted files:"; echo "$unformatted"; exit 1
           fi
+      - name: Web UI (types and unit tests)
+        run: make web.check
       - name: Vet
         run: |
           go vet ./...
@@ -234,6 +240,10 @@ jobs:
         with:
           go-version: "1.27"
           cache: true
+      # The web UI is built with bun (web/package.json, web/bun.lock).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
       - run: make browser
 
   # The sensor ships to mips/arm routers nobody runs CI on; a compile on
@@ -250,6 +260,10 @@ jobs:
         with:
           go-version: "1.27"
           cache: true
+      # The web UI is built with bun (web/package.json, web/bun.lock).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
       # Only the binaries this change can affect, on every target each ships to.
       - name: Cross-build the affected binaries
         env:
@@ -305,6 +319,10 @@ jobs:
         with:
           go-version: "1.27"
           cache: true
+      # The web UI is built with bun (web/package.json, web/bun.lock).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: anchore/sbom-action/download-syft@v0

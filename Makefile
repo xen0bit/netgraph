@@ -119,10 +119,25 @@ bpf-test:
 
 ## web.build: assemble the web UI into web/dist
 .PHONY: web.build
-web.build:
+web.build: web.old web.next
+	@echo "web/dist: $$(du -sh web/dist | cut -f1)"
+
+# The first UI is static files, copied as they are.
+.PHONY: web.old
+web.old:
 	rm -rf web/dist && mkdir -p web/dist
 	cp -r web/src/. web/dist/
-	@echo "web/dist: $$(du -sh web/dist | cut -f1)"
+
+# The UI being built beside it (web/app), bundled with bun into web/dist/next.
+BUN ?= bun
+.PHONY: web.next
+web.next: web.old
+	cd web && $(BUN) install --frozen-lockfile && $(BUN) run build
+
+## web.check: typecheck the web UI and run its unit tests (bun)
+.PHONY: web.check
+web.check:
+	cd web && $(BUN) install --frozen-lockfile && $(BUN) run check
 
 ## build-full: build netgraph with the web UI and the ASN table embedded
 .PHONY: build-full
@@ -212,7 +227,7 @@ fuzz:
 
 ## lint: gofmt check, go vet and golangci-lint
 .PHONY: lint
-lint:
+lint: web.check
 	@test -z "$$(gofmt -l .)" || (gofmt -l .; echo "gofmt: files above need formatting"; exit 1)
 	$(GO) vet ./...
 	$(GO) vet -tags lab ./test/lab/...

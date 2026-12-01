@@ -25,6 +25,10 @@ jobs:
         with:
           go-version: "1.27"
           cache: true
+      # The web UI is built with bun (web/package.json, web/bun.lock).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
       - run: go test -race -timeout 20m ./...
       # A tag must not ship a target that no longer compiles (mips/armv5
       # included), a 32-bit decoder regression, or a broken web UI.
