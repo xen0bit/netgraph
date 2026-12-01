@@ -2,6 +2,7 @@
 // roles named here (a sensor, a host agent, an edge, a VPN connection) from
 // the release this server offers, within the roles each machine allows. Names,
 // versions and platforms come from the machines: everything goes through esc().
+import { protocolOf } from "./listeners.js";
 import { esc, stamp, ago, badge } from "./util.js";
 
 export const roles = [
@@ -124,15 +125,16 @@ export function clientDetail(c, dist, edges, admin) {
   ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
   const wg = (edges || []).map((e) => `<option value="${esc(e.name)}">${esc(e.name)}</option>`).join("");
   const vpn = !(c.roles || []).includes("vpn") ? "" : c.vpn
-    ? `<h3>VPN</h3><p>Connects through <b>${esc(c.vpn.edge)}</b>/${esc(c.vpn.listener)} at <span class="mono">${esc(c.vpn.endpoint)}</span>, ${c.vpn.protocol && c.vpn.protocol !== "wireguard" && c.vpn.protocol !== "amneziawg"
-      ? `over ${esc(c.vpn.protocol)}, as <span class="mono">${esc(c.name)}@client</span>`
-      : `as <span class="mono">${esc(c.vpn.address)}</span>`}.</p>
+    ? `<h3>VPN</h3><p>Connects through <b>${esc(c.vpn.edge)}</b>/${esc(c.vpn.listener)} at <span class="mono">${esc(c.vpn.endpoint)}</span>, over ${esc(protocolOf(c.vpn.protocol || "wireguard").label || c.vpn.protocol)}, ${c.vpn.address
+      ? `as <span class="mono">${esc(c.vpn.address)}</span>`
+      : `as <span class="mono">${esc(c.name)}@client</span>, with a ${esc(protocolOf(c.vpn.protocol).managed || "credential")} made for this machine`}${c.vpn.routes?.length ? `, routing ${c.vpn.routes.map((r) => `<span class="mono">${esc(r)}</span>`).join(", ")}` : ""}.</p>
       ${admin ? `<p><button type="button" data-client-vpn-clear="${esc(c.name)}">Disconnect</button></p>` : ""}`
     : `<h3>VPN</h3>${!c.vpn_key ? `<p class="muted">Waiting for the machine to report its WireGuard key: run it with <code>-roles</code> including vpn.</p>`
-      : admin ? `<p class="muted">On a WireGuard or AmneziaWG listener the server makes a peer for the key the machine made. On any other listener with <code>"managed_clients": true</code> it makes the machine a credential of its own (a certificate for its key, or a secret), and it connects as <span class="mono">${esc(c.name)}@client</span>.</p>
+      : admin ? `<p class="muted">The listeners that take this machine: WireGuard and AmneziaWG ones, which make a peer for its key, and any with <code>"managed_clients": true</code>, which make it a credential of its own (a certificate for its key, or a secret) as <span class="mono">${esc(c.name)}@client</span>.</p>
       <form data-client-vpn="${esc(c.name)}">
-        <label>Edge <select name="edge" required>${wg}</select></label>
-        <label>Listener <input name="listener" required placeholder="office" autocomplete="off"></label>
+        <label>Edge <select name="edge" required data-vpn-edge>${wg}</select></label>
+        <label>Listener <select name="listener" required data-vpn-listener><option value="" disabled selected>…</option></select></label>
+        <p class="muted" data-vpn-listener-hint></p>
         <label>Endpoint <input name="endpoint" required placeholder="vpn.example.com" autocomplete="off"></label>
         <label>Routes <input name="routes" placeholder="the tunnel's subnet" autocomplete="off"></label>
         <button type="submit">Connect</button>
