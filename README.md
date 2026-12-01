@@ -25,10 +25,20 @@ For any window `t0 → t1` you can ask:
   window (connections straddling its edges count only their share)
 - which ports, protocols and applications were used
 
-You get the answers as tables, as a graph in the terminal, or as a graph in
-the browser.
+You get the answers as tables, as a graph in the terminal, or in the web UI:
+a map of the window that keeps its places, a Flight Recorder to scrub through
+time, findings explained in words, a policy builder that tries a firewall
+policy against what really happened, and an Ask box.
 
-![The web UI's graph of a lab network](docs/images/web-graph.jpg)
+![The web UI's map of the demo network, with a device's details open](docs/images/web-details.png)
+
+The same server manages the machines that report to it. `netgraph-client`
+onboards a machine from one link (or a QR code) and runs the roles you give it
+(a sensor, a host agent, a VPN edge, a VPN connection) from releases signed
+offline, so the server chooses what a machine runs but can't author it. An
+edge serves VPN listeners (AnyConnect, WireGuard, IKEv2, OpenVPN: sixteen
+protocols in all) signed by the server, and each session is attributed to the identity its
+handshake proved.
 
 ## Components
 
@@ -37,6 +47,8 @@ the browser.
 | `netgraph-sensor` | the router: any Linux, x86, ARM v5–v8, MIPS (softfloat), RISC-V, ppc64le | captures with pure-Go AF_PACKET, decodes (Ethernet or monitor-mode 802.11), ships compressed batches; about 8 MB, about 45 MiB of memory at 64k tracked connections |
 | `netgraph` | any host: Linux, macOS, Windows | ingest, SQLite storage and correlation, `query`, `graph`, `tui`, the web UI, `import` for pcap files |
 | `netgraph-agent` (optional) | laptops and servers: Linux, macOS, Windows | names the program behind each connection, so the graph draws device → program → destination; on Linux, opt-in nftables enforcement of host-wide deny rules |
+| `netgraph-client` (optional) | any machine you add under Fleet | enrolls once, then runs the roles the server names (within what the machine allows) from signed releases, and updates itself |
+| `netgraph-edge` (optional) | a Linux box at the network's edge | serves the VPN listeners the server signs for it, and reports each session with the identity it proved |
 
 All are static binaries with no C dependencies.
 
@@ -66,7 +78,9 @@ export NETGRAPH_TOKEN=$(openssl rand -hex 32)
 docker compose -f deploy/compose/sidecar.yml up -d
 ```
 
-Then open `http://<server>:8443/`, or use the terminal:
+Then open `http://<server>:8443/`. Home says what's reporting and what's new;
+**Fleet → Add a machine** gives a link (and a QR code) that installs
+`netgraph-client` with the roles you pick. Or use the terminal:
 
 ```sh
 netgraph tui -server http://netgraph.lan:8443
@@ -83,6 +97,9 @@ netgraph graph -from -1h -o window.svg
   sensor, agent, edge or VPN connection the server asks for, from signed
   releases, and follows the server's upgrades.
 - [Using netgraph](docs/usage.md): the CLI, the TUI and the web UI.
+- [The web UI](docs/ui.md): how it's built, its rules, and how to work on it.
+- [Edge](docs/edge.md): VPN listeners on `netgraph-edge`, VPN users, managed
+  clients, and sessions attributed to who they proved to be.
 - [Concepts](docs/concepts.md): the data model, how time windows work,
   how names and devices are correlated, and what netgraph cannot see.
 - [Host agent](docs/agent.md): naming the programs behind connections, on

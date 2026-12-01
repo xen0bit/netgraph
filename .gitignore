@@ -1,6 +1,9 @@
 # Binaries, anchored to the root so they never shadow a package directory.
 /netgraph
 /netgraph-sensor
+/netgraph-agent
+/netgraph-client
+/netgraph-edge
 
 # Local build output (see Makefile) and GoReleaser output
 /bin/

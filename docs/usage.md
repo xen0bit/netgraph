@@ -288,6 +288,9 @@ Links are paths: `#/activity/dns?from=…&to=…&q=…`. The window, the filter,
 table's sort and what's open beside it (`open=device:…`) are all in the link.
 Links from before (`#tab=dns`) still lead to the same view.
 
+![Home: what's reporting, what's new since the last visit, who's here](images/web-home.png)
+![The map of a window, with its options](images/web-map.png)
+
 - **Home:** where a bare address lands. Whether sensors are reporting, what's new
   since you were last here (a gap of over half an hour starts a new visit, and
   it looks back at most 7 days), who is here, who was busiest in the last hour,
@@ -442,10 +445,10 @@ Links from before (`#tab=dns`) still lead to the same view.
   replaces the automatic one everywhere (the devices table still shows the
   automatic name under it), and **Use “…”** puts the automatic name back.
   Renaming and muting need the read token, like the rest of the UI. If a
-  token is missing or rejected, the footer shows **Connect**; the dialog
+  token is missing or rejected, the status line offers **Sign in**; the dialog
   is shared by all in-flight requests and can be reopened without a reload.
 
 The window and filter live in the URL, so a link reproduces a view.
 
-![Connections](images/web-2-flows.jpg)
-![Details](images/web-detail.jpg)
+![Activity: connections, with the window, filter and summary above](images/web-activity.png)
+![A device opened on the map](images/web-details.png)
