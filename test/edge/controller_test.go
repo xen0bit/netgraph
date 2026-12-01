@@ -5,8 +5,10 @@ package edge
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/xen0bit/netgraph/internal/edgeconf"
 	"github.com/xen0bit/netgraph/internal/nebulacert"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 // The WireGuard listener's own key. Its one peer, wg-laptop, is made by the
@@ -98,10 +101,19 @@ func labListeners(t *testing.T, wan string) []labListener {
 	}
 	lh.Subnets = []netip.Prefix{netip.MustParsePrefix("10.78.0.0/24")}
 	lh.Sign(meshKey)
+	// An SSH tunnel listener: kate logs in by password (sshSession).
+	_, hostKey, _ := ed25519.GenerateKey(rand.Reader)
+	hostPEM, err := gossh.MarshalPrivateKey(hostKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	return []labListener{
 		ssl,
 		managed(nat(edgeconf.Listener{Name: "mesh", Protocol: "nebula", Options: map[string]string{"listen": "0.0.0.0:4242", "tun": "nb-mesh"},
 			Files: map[string]string{"ca": meshCA.PEM(), "cert": lh.PEM(), "key": nebulacert.KeyPEM(lhKey.Bytes())}})),
+		nat(edgeconf.Listener{Name: "tunnel", Protocol: "ssh", Options: map[string]string{
+			"user": "kate", "password": "deckard", "port": "2222", "pool": "10.22.22.0/24", "tun": "sh-tunnel"},
+			Files: map[string]string{"host-key": string(pem.EncodeToMemory(hostPEM))}}),
 		nat(edgeconf.Listener{Name: "office", Protocol: "wireguard", Options: map[string]string{
 			"private-key": wgServerPrivate, "address": "10.10.10.1/24", "listen-port": "51820", "tun": "wg-office"}}),
 		// IKE has one pair of ports, so the one IKEv2 listener takes alice by
