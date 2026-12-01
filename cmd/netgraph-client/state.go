@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -208,6 +209,20 @@ func (c *conn) enroll(ctx context.Context, name, token string) (string, error) {
 		return "", errors.New("the server answered without a credential")
 	}
 	return out.Credential, nil
+}
+
+// wait holds a request open until the server's generation for this client
+// differs from since (woke, with the new one), or the server gives up.
+func (c *conn) wait(ctx context.Context, cred string, since uint64) (uint64, bool, error) {
+	b, err := c.do(ctx, http.MethodGet, clientproto.WaitPath+"?gen="+strconv.FormatUint(since, 10), cred, nil, 4096)
+	if err != nil || len(b) == 0 {
+		return since, false, err
+	}
+	var w clientproto.Wait
+	if err := json.Unmarshal(b, &w); err != nil {
+		return since, false, fmt.Errorf("%s: %w", clientproto.WaitPath, err)
+	}
+	return w.Gen, w.Gen != since, nil
 }
 
 func (c *conn) manifest(ctx context.Context, cred string, rep clientproto.Report) (*clientproto.Manifest, error) {

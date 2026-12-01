@@ -781,6 +781,7 @@ func (s *Server) setManagedClientVPN(w http.ResponseWriter, r *http.Request, c s
 		s.fail(w, err)
 		return
 	}
+	s.wake.bump(c.Name)
 	writeJSON(w, map[string]any{"vpn": v, "version": version})
 }
 

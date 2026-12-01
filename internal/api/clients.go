@@ -40,6 +40,7 @@ func (s *Server) registerClientRoutes() {
 	s.mux.HandleFunc("POST "+clientproto.EnrollPath, s.clientEnroll)
 	s.mux.HandleFunc("POST "+clientproto.ManifestPath, s.clientManifest)
 	s.mux.HandleFunc("GET "+clientproto.DistPath+"{version}/{file}", s.clientDist)
+	s.mux.HandleFunc("GET "+clientproto.WaitPath, s.clientWaitFor)
 }
 
 func (s *Server) clientName(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -115,6 +116,7 @@ func (s *Server) setClientRoles(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.wake.bump(name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -131,6 +133,10 @@ func (s *Server) deleteClient(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	// Ring once more: its wait answers, and its next request learns it was
+	// forgotten, so it stops what it runs now rather than at its next poll.
+	s.wake.bump(name)
+	s.wake.forget(name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -263,7 +269,10 @@ func (s *Server) clientManifest(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	out := clientproto.Manifest{Client: name, Roles: roles, Server: buildinfo.Version, PollS: int(clientPoll.Seconds())}
+	// The generation is taken before anything is read, so a change made while
+	// this answer is built is one the client's next wait sees.
+	gen := s.wake.gen(name)
+	out := clientproto.Manifest{Client: name, Roles: roles, Server: buildinfo.Version, PollS: int(clientPoll.Seconds()), Gen: gen}
 	if slices.Contains(roles, store.RoleEdge) && s.cfg.EdgeKey != nil {
 		out.EdgeKey = edgeconf.PublicKeyText(s.cfg.EdgeKey)
 	}
@@ -489,6 +498,7 @@ func (s *Server) setClientVPN(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.wake.bump(name)
 	writeJSON(w, map[string]any{"vpn": v, "version": m.version})
 }
 
@@ -507,6 +517,7 @@ func (s *Server) clearClientVPN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.dropClientVPN(r.Context(), name, c.VPN)
+	s.wake.bump(name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

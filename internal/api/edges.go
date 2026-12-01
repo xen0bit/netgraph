@@ -138,6 +138,8 @@ func (s *Server) putEdgeConfig(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	// A listener a client connects to may have changed: every client asks.
+	s.wake.bump("")
 	writeJSON(w, map[string]uint64{"version": v})
 }
 
