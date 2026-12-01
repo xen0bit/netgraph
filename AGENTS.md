@@ -87,11 +87,11 @@ that are easy to break.
   attacker-controlled: bound every length, never loop on input, and give
   each a `Fuzz*` target. The processor also recovers from panics, but a
   panic is still a bug.
-- **Everything shown in the web UI goes through `esc()` or `textContent`.**
-  Hostnames, user agents and UPnP strings come from the LAN. The UI being built
-  beside it (`web/app`, served at `/next/`, `docs/ui.md`) renders text only through
-  JSX: no raw-HTML sink, native dialog, inline style or eval (`web/rules_test.go`).
-- **The map keeps its places** (`web/src/js/map/`). A node with a known
+- **The web UI renders text only through JSX** (`web/app`, `docs/ui.md`). Hostnames, user
+  agents and UPnP strings come from the LAN: no raw-HTML sink, native dialog, inline style
+  (the CSP refuses them) or eval, and storage only through `core/storage.ts`
+  (`web/rules_test.go`). The map's canvas text is not markup; its DOM parts use `textContent`.
+- **The map keeps its places** (`web/app/map/`). A node with a known
   position never moves unless a person moves it or asks to re-arrange: new
   nodes give way. Don't add a layout step that shifts what is already placed.
 - **The DNS server answers only who it may, and refuses only what's named.** `internal/dnsserver`
@@ -225,7 +225,7 @@ make test32       # when touching decoders or packet paths (32-bit/softfloat)
 make fuzz         # when touching a decoder (slow: FUZZTIME, 20s by default)
 make cross        # when touching dependencies or the sensor
 make browser      # when touching the web UI
-make web.check    # when touching web/app (bun: types and unit tests; make lint runs it)
+make web.check    # when touching the web UI (bun: types and unit tests; make lint runs it)
 make lab          # when touching capture, decoding, ingest, queries or the web UI
 make vpn.interop VPN_RUN='<cells>'  # when touching vpn/ protocols (Docker)
 make edge.lab     # when touching the edge, vpn/ sessions or their ingest (Docker)

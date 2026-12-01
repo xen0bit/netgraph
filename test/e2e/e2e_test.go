@@ -268,7 +268,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	ui := &browser{t: t, ctx: ctx}
-	ui.run(chromedp.Navigate(base + "/#tab=clients"))
+	ui.run(chromedp.Navigate(base + "/#/fleet"))
 
 	// 1. The edge machine, onboarded with one link.
 	link := ui.addClient("edge-1", "edge")
@@ -278,43 +278,45 @@ func TestEndToEnd(t *testing.T) {
 	// 2. Its listener, written with the form.
 	wan := strings.TrimSpace(compose(t, "exec", "-T", "edge-box", "sh", "-c", `ip -o -4 addr | awk '$4 ~ /^10\.79\.0\./ {print $2; exit}'`))
 	cert, key := tlsPair(t)
-	ui.run(chromedp.Navigate(base + "/#tab=edges"))
-	ui.wait("edge-1 under Edges", `!!document.querySelector('[data-edge-listeners="edge-1"]')`)
+	ui.run(chromedp.Navigate(base + "/#/fleet/edges/edge-1"))
+	ui.wait("edge-1's page", `!!document.querySelector('[data-edge-listeners="edge-1"]')`)
 	ui.eval(`document.querySelector('[data-edge-listeners="edge-1"]').click()`)
 	ui.wait("the listener editor", `!!document.querySelector('[data-edge-save="edge-1"] [data-listener-add]')`)
+	ui.eval(`document.querySelector('[data-edge-save="edge-1"] [data-listener-add]').click()`)
+	ui.wait("a listener's form", `!!document.querySelector('[data-listener="0"] [name=name]')`)
 	args, _ := json.Marshal(map[string]string{"wan": wan, "cert": cert, "key": key})
-	ui.eval(`(() => { const a = ` + string(args) + `;
-		const f = document.querySelector('[data-edge-save="edge-1"]');
-		f.querySelector("[data-listener-add]").click();
-		const c = f.querySelector("[data-listener]");
-		const set = (n, v) => { c.querySelector("[name=" + n + "]").value = v; };
-		set("name", "ssl");
-		set("protocol", "anyconnect"); c.querySelector("[name=protocol]").dispatchEvent(new Event("input", {bubbles: true}));
-		c.querySelector("[name=managed_clients]").checked = true;
-		c.querySelector("[name=setup_nat]").checked = true;
-		set("wan", a.wan);
-		set("share_port", "443"); set("share_names", "vpn.e2e.example");
-		set("options", "port = 8443\npool = 10.30.30.0/24\ntun = ac-ssl\nuser = carol\npassword = static-password");
-		for (const k of ["cert", "key"]) {
-			set("file_key", k); c.querySelector("[data-listener-add-file]").click();
-			c.querySelector('[data-file="' + k + '"] textarea').value = a[k];
-		}
-		f.requestSubmit(); return true; })()`)
+	// Each step as a person takes it: what one shows (the share, the
+	// managed-clients box) comes with the protocol.
+	ui.set(`[data-listener="0"] [name=name]`, "ssl")
+	ui.set(`[data-listener="0"] [name=protocol]`, "anyconnect")
+	ui.wait("what AnyConnect can do", `!!document.querySelector('[data-listener="0"] [name=managed_clients]') && !!document.querySelector('[data-listener="0"] [name=share_port]')`)
+	ui.eval(`document.querySelector('[data-listener="0"] [name=managed_clients]').click()`)
+	ui.eval(`document.querySelector('[data-listener="0"] [name=setup_nat]').click()`)
+	ui.set(`[data-listener="0"] [name=wan]`, wan)
+	ui.set(`[data-listener="0"] [name=share_port]`, "443")
+	ui.set(`[data-listener="0"] [name=share_names]`, "vpn.e2e.example")
+	ui.set(`[data-listener="0"] [name=options]`, "port = 8443\npool = 10.30.30.0/24\ntun = ac-ssl\nuser = carol\npassword = static-password")
+	for _, k := range []string{"cert", "key"} {
+		ui.set(`[data-listener="0"] [name=file_key]`, k)
+		ui.eval(`document.querySelector('[data-listener="0"] [data-listener-add-file]').click()`)
+		ui.wait("the "+k+" field", `!!document.querySelector('[data-listener="0"] [data-file="`+k+`"] textarea')`)
+		ui.eval(`(() => { const a = ` + string(args) + `; const t = document.querySelector('[data-listener="0"] [data-file="` + k + `"] textarea');
+			t.value = a["` + k + `"]; t.dispatchEvent(new Event("input", {bubbles: true})); return true; })()`)
+	}
+	ui.eval(`document.querySelector('[data-edge-save="edge-1"]').requestSubmit()`)
 	ui.wait("version 1 signed", `document.querySelector("#edge-said")?.textContent.includes("Signed version 1")`)
 	ui.waitAPI("edge-1 running it", `(await get("edges")).some((e) => e.name === "edge-1" && e.confirmed_version === 1 && !JSON.parse(e.report || "{}").errors?.ssl)`)
 
-	// 3. The laptop, onboarded, and its VPN connected from its panel.
-	ui.run(chromedp.Navigate(base + "/#tab=clients"))
+	// 3. The laptop, onboarded, and its VPN connected from its page.
 	link = ui.addClient("laptop", "vpn")
 	onboard(t, "laptop", link)
 	ui.waitAPI("the laptop's key", `(await get("clients")).some((c) => c.name === "laptop" && c.vpn_key)`)
-	ui.eval(`document.querySelector("#refresh").click()`)
-	ui.wait("the laptop in the list", `[...document.querySelectorAll("table.clients tr[data-client]")].some((r) => r.textContent.includes("laptop"))`)
-	ui.eval(`[...document.querySelectorAll("table.clients tr[data-client]")].find((r) => r.textContent.includes("laptop")).click()`)
-	ui.wait("the listener that takes it, and where to reach it", `(() => { const f = document.querySelector("#panel-body [data-client-vpn]");
+	ui.run(chromedp.Navigate(base + "/#/fleet/machines/laptop"))
+	ui.wait("the listener that takes it, and where to reach it", `(() => { const f = document.querySelector("[data-client-vpn]");
 		return !!f && f.listener.value === "ssl" && f.endpoint.value === "vpn.e2e.example:443"; })()`)
-	ui.eval(`(() => { const f = document.querySelector("#panel-body [data-client-vpn]"); f.routes.value = "10.79.0.0/24"; f.requestSubmit(); return true; })()`)
-	ui.wait("connected", `document.querySelector("#panel-body")?.textContent.includes("as laptop@client")`)
+	ui.set(`[data-client-vpn] [name=routes]`, "10.79.0.0/24")
+	ui.eval(`document.querySelector("[data-client-vpn]").requestSubmit()`)
+	ui.wait("connected", `document.querySelector("[data-client-vpn-state]")?.textContent.includes("as laptop@client")`)
 	// The server rings the client's doorbell, so it hears of it in seconds,
 	// not at its next poll; the edge takes the new version within 30 s.
 	waitFor(t, "the laptop to reach the network behind the edge", 90*time.Second, func() bool {
@@ -323,20 +325,19 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	// 4. Its session, by the UI; disconnected, it comes back.
-	ui.run(chromedp.Navigate(base + "/#tab=vpn"))
+	ui.run(chromedp.Navigate(base + "/#/vpn"))
 	var first float64
 	ui.waitAPI("the laptop's session", `(await get("vpn/sessions?from=-1h")).some((s) => s.user === "laptop@client" && !s.end && s.protocol === "anyconnect")`)
 	ui.evalAwait(`(async () => (await get("vpn/sessions?from=-1h")).find((s) => s.user === "laptop@client" && !s.end).id)()`, &first)
-	ui.eval(`document.querySelector("#refresh").click()`)
-	ui.wait("the session in the list", `[...document.querySelectorAll("tr")].some((r) => r.textContent.includes("laptop@client"))`)
-	ui.eval(`[...document.querySelectorAll("tr")].find((r) => r.textContent.includes("laptop@client")).click()`)
+	ui.wait("the session in the list", `[...document.querySelectorAll("#t-sessions tr[data-i]")].some((r) => r.textContent.includes("laptop@client"))`)
+	ui.eval(`[...document.querySelectorAll("#t-sessions tr[data-i]")].find((r) => r.textContent.includes("laptop@client")).click()`)
 	ui.wait("its panel", `!!document.querySelector("#panel-body [data-vpn-disconnect]")`)
 	ui.eval(`document.querySelector("#panel-body [data-vpn-disconnect]").click()`)
 	ui.waitAPI("it ended as kicked", fmt.Sprintf(`(await get("vpn/sessions?from=-1h")).some((s) => s.id === %d && s.end && s.reason === "kicked")`, int64(first)))
 	ui.waitAPI("it back, as a new session", fmt.Sprintf(`(await get("vpn/sessions?from=-1h")).some((s) => s.user === "laptop@client" && !s.end && s.id !== %d)`, int64(first)))
 
 	// 5. Forgotten, it's out.
-	ui.run(chromedp.Navigate(base + "/#tab=clients"))
+	ui.run(chromedp.Navigate(base + "/#/fleet"))
 	ui.wait("the laptop in the list", `[...document.querySelectorAll("table.clients tr[data-client]")].some((r) => r.textContent.includes("laptop"))`)
 	ui.eval(`[...document.querySelectorAll("table.clients tr[data-client]")].find((r) => r.textContent.includes("laptop")).click()`)
 	ui.wait("the forget button", `!!document.querySelector("[data-client-forget]")`)
@@ -421,17 +422,36 @@ func (b *browser) waitAPI(what, expr string) {
 	})
 }
 
-// addClient adds a machine under Fleet → Clients with one role, and returns
-// the onboarding link the page shows once.
+// addClient adds a machine under Fleet with one role, through the wizard,
+// and returns the onboarding link the page shows once.
 func (b *browser) addClient(name, role string) string {
 	b.t.Helper()
+	// A fresh wizard: leave it, then open it again.
+	b.run(chromedp.Navigate(b.base() + "/#/fleet"))
+	b.wait("the machines", `!!document.querySelector("[data-client-add-open]")`)
+	b.eval(`document.querySelector("[data-client-add-open]").click()`)
 	b.wait("the add form", `!!document.querySelector("[data-client-add] input[name=name]")`)
-	b.eval(fmt.Sprintf(`(() => { const f = document.querySelector("[data-client-add]"); f.name.value = %q;
-		f.querySelectorAll("input[type=checkbox]").forEach((c) => { c.checked = c.value === %q; });
-		f.requestSubmit(); return true; })()`, name, role))
-	// The box keeps the last machine's link until this one's replaces it.
+	b.set(`[data-client-add] input[name=name]`, name)
+	b.eval(fmt.Sprintf(`[...document.querySelectorAll("[data-client-add] input[type=checkbox]")].forEach((c) => { if (c.checked !== (c.value === %q)) c.click(); })`, role))
+	b.eval(`document.querySelector("[data-client-add]").requestSubmit()`)
 	b.wait("the onboarding link", fmt.Sprintf(`document.querySelector("#client-issued h3")?.textContent === %q && !!document.querySelector("#client-issued [data-onboard-url]")?.textContent`, "Add "+name))
 	var link string
 	b.run(chromedp.Evaluate(`document.querySelector("#client-issued [data-onboard-url]").textContent`, &link))
 	return link
+}
+
+// set types a value into a field as a person would, so the page sees it.
+func (b *browser) set(sel, value string) {
+	b.t.Helper()
+	q, _ := json.Marshal(sel)
+	v, _ := json.Marshal(value)
+	b.wait(sel, `(() => { const e = document.querySelector(`+string(q)+`); if (!e) return false;
+		e.value = `+string(v)+`; e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true})); return true; })()`)
+}
+
+// base is the page's origin.
+func (b *browser) base() string {
+	var o string
+	b.run(chromedp.Evaluate(`location.origin`, &o))
+	return o
 }

@@ -44,9 +44,18 @@ function root(): string {
   return m?.content || "./";
 }
 
+const decodeSeg = (p: string) => {
+  try {
+    return decodeURIComponent(p);
+  } catch {
+    return p;
+  }
+};
+const encodeSeg = (p: string) => encodeURIComponent(p);
+
 export function apiURL(path: string, query?: URLSearchParams): string {
   const base = typeof location !== "undefined" ? location.href : "http://localhost/";
-  const u = new URL(`${root()}api/v1/${path.split("/").map((p) => hooks.restore(p)).join("/")}`, base);
+  const u = new URL(`${root()}api/v1/${path.split("/").map((p) => encodeSeg(hooks.restore(decodeSeg(p)))).join("/")}`, base);
   if (query && [...query].length) u.search = query.toString();
   return u.toString();
 }
@@ -69,7 +78,7 @@ async function request<T>(method: string, path: string, body: unknown, opt: Requ
   if (opt.window) for (const [k, v] of hooks.windowParams()) if (!query.has(k)) query.set(k, v);
   for (const [k, v] of [...query]) query.set(k, hooks.restore(v));
   let retried = false;
-  busy.value++;
+  busy.value = busy.peek() + 1;
   try {
     for (;;) {
       const headers: Record<string, string> = {};
@@ -112,7 +121,7 @@ async function request<T>(method: string, path: string, body: unknown, opt: Requ
       return (ct.includes("json") ? hooks.walk(await resp.json()) : await resp.text()) as T;
     }
   } finally {
-    busy.value--;
+    busy.value = busy.peek() - 1;
   }
 }
 
@@ -121,7 +130,7 @@ export const api = {
   post: <T>(path: string, body: unknown = {}, opt: RequestOptions = {}) => request<T>("POST", path, body, opt),
   put: <T>(path: string, body: unknown, opt: RequestOptions = {}) => request<T>("PUT", path, body, opt),
   patch: <T>(path: string, body: unknown, opt: RequestOptions = {}) => request<T>("PATCH", path, body, opt),
-  del: <T>(path: string, opt: RequestOptions = {}) => request<T>("DELETE", path, undefined, opt),
+  del: <T>(path: string, opt: RequestOptions = {}, body?: unknown) => request<T>("DELETE", path, body, opt),
 };
 
 // A token offered after a 401 is used for the requests that follow, but kept
@@ -158,6 +167,9 @@ export async function signOut(): Promise<void> {
   forgetToken();
   await fetch(apiURL("session"), { method: "DELETE", credentials: "same-origin" }).catch(() => undefined);
 }
+
+// authHeader is what a request outside api() sends to be who this page is.
+export const authHeader = (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {});
 
 // For tests.
 export function _setToken(t: string): void {

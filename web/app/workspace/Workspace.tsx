@@ -1,4 +1,6 @@
 import type { ComponentChildren } from "preact";
+import { recording } from "../core/workspace";
+import { EventRail, RecorderBar } from "../features/recorder/Recorder";
 import { FilterBar } from "./FilterBar";
 import { Summary } from "./Summary";
 import { Timeline } from "./Timeline";
@@ -11,10 +13,11 @@ export function Workspace({ children }: { children: ComponentChildren }) {
     <div class="workspace">
       <div class="workspace-head">
         <WindowBar />
-        <Timeline />
+        {recording.value ? <RecorderBar /> : <Timeline />}
         <FilterBar />
         <Summary />
       </div>
+      {recording.value && <EventRail />}
       {children}
     </div>
   );

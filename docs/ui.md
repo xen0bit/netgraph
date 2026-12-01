@@ -1,9 +1,7 @@
 # The web UI
 
-netgraph's web UI is being rebuilt in `web/app`, beside the first one in `web/src`.
-Until it has everything, it is served at `/next/` and each area it doesn't draw yet
-links to the same view in the first UI. When it has everything, it moves to `/`, and
-`web/src` goes.
+netgraph's web UI lives in `web/app`. It's served by the server at `/`, from the
+binary when built with `-tags embed_web`, or from `-web-dir web/dist`.
 
 ## Building
 
@@ -13,29 +11,36 @@ Its only runtime dependencies are `preact` and `@preact/signals`, pinned in
 `web/bun.lock`.
 
 ```sh
-make web.build    # web/dist: the first UI as it is, and web/dist/next bundled by bun
+make web.build    # web/dist, bundled by bun
 make web.check    # tsc --strict and bun's unit tests (part of make lint)
 make browser      # the browser journeys, both UIs
 ```
 
-`web/build.ts` writes `index.html` naming the hashed bundle, and a service worker
-(`sw.js`) that lists exactly what was built. Hashed files are served as immutable,
-and the page with `no-cache`. Go builds without `embed_web` need no bun.
+`web/build.ts` writes `index.html` naming the hashed bundle, a service worker
+(`sw.js`) that lists exactly what was built, and `capsule.js`, the map and player
+the server writes into every downloaded time capsule. Hashed files are served as
+immutable, and the page with `no-cache`. Go builds without `embed_web` need no bun.
 
 For a quick loop, run `netgraph serve -web-dir web/dist` and
-`cd web && bun run build` after each change, then reload `/next/`.
+`cd web && bun run build` after each change, then reload.
 
 ## Layout
 
 ```
 web/app/
   main.tsx        mounts the shell
+  capsule.ts      the time capsule's player, built on its own
   core/           no UI: api.ts (the one fetch), auth.ts (who is signed in),
-                  route.ts (hash routes), storage.ts, prefs.ts, format.ts
+                  route.ts (hash routes), workspace.ts (the window and filter),
+                  live.ts (the server's live events), filters.ts, storage.ts,
+                  prefs.ts, format.ts, privacy.js, palette.js
+  map/            the map: a canvas that keeps its places (plain JavaScript)
   ui/             the design system's components
-  shell/          the sidebar, the header, sign-in, and nav.ts (the areas)
-  features/       one folder per area
-  styles/         tokens.css, base.css, components.css, shell.css
+  shell/          the sidebar, the header, sign-in, keys, and nav.ts (the areas)
+  workspace/      the window, timeline, filter and summary windowed areas share
+  features/       one folder per area, and the panels and dialogs they share
+  styles/         tokens.css, base.css, components.css, shell.css, workspace.css,
+                  map.css, views.css
 ```
 
 - **Routes** are `#/<area>/<view>/...?<query>`. Going somewhere is a history
@@ -43,7 +48,16 @@ web/app/
   Links from the first UI (`#tab=..&from=..`) are rewritten to where the view
   lives now (`core/route.ts`, `legacyTabs`).
 - **Areas** live in one table, `shell/nav.ts`. The sidebar, the phone's bottom
-  bar, the routes and the first UI's links all read it.
+  bar, the palette and the first UI's links all read it. `features/areas.tsx`
+  says which component draws each view, and which draws a page of one thing
+  (`#/fleet/machines/<name>`, `#/fleet/edges/<name>`, `#/vpn/listeners/<edge>`).
+- **What's open** beside a view is in the link too (`open=`): a device or a
+  name (`device:…`, `domain:…`), a finding (`finding:N`), an incident
+  (`incident:N`), a VPN session (`vpn:N`), a sensor or an agent.
+- **Live.** `core/live.ts` holds one stream of the server's live events while
+  anything listens: Live moves the window on `ingest`, the Pulse lists them,
+  and Fleet and VPN pages ask again on `fleet` (a machine checked in, an edge
+  confirmed, a session opened or ended).
 - **Requests** go through `core/api.ts`. A read carries the window and filter on
   screen only when it asks (`window: true`). A 401 asks for a token once, and
   every request waiting on it shares the one prompt. A token that works is traded
@@ -94,8 +108,8 @@ A row opens its details in a drawer (`open=` in the link); Escape closes it.
   `setTimeout`.
 - **The app's own dialogs only.** Ask with `confirm()` and `prompt()` from
   `ui/Dialog`, never the browser's.
-- **No inline styles.** The CSP refuses them. Use a class, or set a ref's
-  `.style`.
+- **No inline styles.** The CSP (`style-src 'self'`) refuses them. Use a
+  class, or set a ref's `.style`.
 - **Storage only through `core/storage.ts`**, under the first UI's key names, so
   preferences carry over.
 

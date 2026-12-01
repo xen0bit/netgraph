@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// The web UI's parser (web/src/js/filters.js) and this one read the filter box
+// The web UI's parser (web/app/core/filters.ts) and this one read the filter box
 // the same way: test/browser holds filters.js to the same cases. If this
 // fails, a filter typed in the TUI and in the browser shows different traffic.
 func TestFilterTextCases(t *testing.T) {

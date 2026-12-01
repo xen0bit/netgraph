@@ -135,7 +135,7 @@ Listener files hold keys: keep the directory `0700` and its files `0600`.
 
 ## Editing listeners
 
-Under Fleet → Edges, **Listeners** opens an edge's configuration as one form
+Under VPN → Listeners (or an edge's page under Fleet → Edges), **Edit listeners** opens an edge's configuration as one form
 per listener: its name and protocol, whether it takes managed netgraph-clients,
 NAT out of a WAN, a shared port and the names it takes there, its options as
 `key = value` lines, and each file option's content (typed, pasted, or loaded
@@ -146,7 +146,7 @@ the same configuration as the API takes it, for anything the form doesn't
 cover; fields the form doesn't know are kept. **Sign and save** signs the next
 version.
 
-A machine's own panel under Fleet → Clients connects its vpn role: pick an
+A machine's own page under Fleet → Machines connects its vpn role: pick an
 edge, and it lists that edge's listeners that take the machine, what the
 machine would get on each, and, for a shared port, the name to reach it at.
 

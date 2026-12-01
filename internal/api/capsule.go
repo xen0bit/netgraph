@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -131,10 +130,9 @@ func (s *Server) capsule(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-// The player's sources, in order: later files use the earlier ones' names.
-var capsuleScripts = []string{"js/map/layout.js", "js/map/icons.js", "js/map/map.js", "js/reel.js", "js/capsule-player.js"}
-
-var moduleLine = regexp.MustCompile(`(?m)^import .*;\n|^export (?:default )?`)
+// capsulePlayer is the replay's code, built on its own (web/build.ts): the
+// map and the player in one script, which asks no server for anything.
+const capsulePlayer = "capsule.js"
 
 const capsulePlayerHTML = `<section id="player" hidden style="margin:18px 0">
 <h2>Replay</h2>
@@ -163,15 +161,10 @@ func (s *Server) addCapsulePlayer(ctx context.Context, buf *bytes.Buffer, f mode
 	if s.cfg.Web == nil {
 		return
 	}
-	var js strings.Builder
-	for _, name := range capsuleScripts {
-		src, err := fs.ReadFile(s.cfg.Web, name)
-		if err != nil {
-			slog.Debug("capsule player", "file", name, "err", err)
-			return
-		}
-		js.Write(moduleLine.ReplaceAll(src, nil))
-		js.WriteByte('\n')
+	js, err := fs.ReadFile(s.cfg.Web, capsulePlayer)
+	if err != nil {
+		slog.Debug("capsule player", "file", capsulePlayer, "err", err)
+		return
 	}
 	f.Limit = 0
 	reel, err := s.cfg.Store.Reel(ctx, f, model.DefaultGraphOptions, 0)
@@ -196,9 +189,9 @@ func (s *Server) addCapsulePlayer(ctx context.Context, buf *bytes.Buffer, f mode
 	out.WriteString(page[head:cut])
 	out.WriteString(`<script type="application/json" id="reel-data">`)
 	out.Write(data)
-	out.WriteString("</script>\n<script>(() => {\n")
-	out.WriteString(strings.ReplaceAll(js.String(), "</script", `<\/script`))
-	out.WriteString("\n})();</script>\n")
+	out.WriteString("</script>\n<script>\n")
+	out.WriteString(strings.ReplaceAll(string(js), "</script", `<\/script`))
+	out.WriteString("\n</script>\n")
 	out.WriteString(page[cut:])
 	buf.Reset()
 	buf.WriteString(out.String())

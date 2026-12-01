@@ -41,6 +41,31 @@ export const storage = {
   },
 };
 
+// session is the same, for what lasts only as long as the tab.
+export const session = {
+  get(k: string): string | null {
+    try {
+      return sessionStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set(k: string, v: string): void {
+    try {
+      sessionStorage.setItem(k, v);
+    } catch {
+      /* for this page only */
+    }
+  },
+  remove(k: string): void {
+    try {
+      sessionStorage.removeItem(k);
+    } catch {
+      /* fine */
+    }
+  },
+};
+
 // persisted is a signal kept in storage: read once, written on every change.
 export function persisted<T extends string>(key: string, fallback: T, valid: (v: string) => v is T): Signal<T> {
   const saved = storage.get(key);

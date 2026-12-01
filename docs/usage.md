@@ -274,17 +274,19 @@ Its areas are on the keys `1` and up, in this order:
 | Area | Views |
 |---|---|
 | **Home** | what's new, who's here, the last day |
-| **Map** | the window's devices, names, destinations and programs |
+| **Map** | the window's devices, names, destinations and programs; the Recorder |
+| **Activity** | Connections, Destinations, DNS, Live, Facts, Internet |
 | **Devices** | Devices, Programs (named by host agents), Presence, To confirm, Passport |
-| **Activity** | Connections, Destinations, DNS, Facts, Pulse, Internet |
-| **VPN** | Sessions an edge reported, and the Users who may log in to them |
-| **Findings** | Inbox, This window (anomalies), Incidents, Insights |
-| **Rules** | Policy, Blocklists and profiles, and What-if |
-| **Wi-Fi** | Networks, Airspace: shown once a monitor-mode sensor has heard a network |
-| **Fleet** | Clients, Sensors, Agents and Edges: every machine that reports here |
-| **Settings** | theme, saved views, the archive, the DNS server, the audit log |
+| **Wireless** | Networks, Airspace: shown once a monitor-mode sensor has heard a network |
+| **Findings** | Inbox, Anomalies (this window), Incidents, Insights |
+| **Rules** | Policy builder, Saved policies, Blocklists, Profiles, Decisions, DNS; What-if |
+| **VPN** | Sessions an edge reported, the Users who may log in, every edge's Listeners |
+| **Fleet** | Machines (with a page each), Edges (with a page each), Sensors, Agents |
+| **Settings** | theme, you, privacy mode, what's held, the archive, notifications, saved views, the audit log |
 
-A link may name a view (`#tab=dns`) or an area (`#tab=activity`, its first view).
+Links are paths: `#/activity/dns?from=…&to=…&q=…`. The window, the filter, a
+table's sort and what's open beside it (`open=device:…`) are all in the link.
+Links from before (`#tab=dns`) still lead to the same view.
 
 - **Home:** where a bare address lands. Whether sensors are reporting, what's new
   since you were last here (a gap of over half an hour starts a new visit, and
@@ -295,7 +297,7 @@ A link may name a view (`#tab=dns`) or an area (`#tab=activity`, its first view)
 - **Command palette** (`Ctrl+K`): go anywhere, run any command, find a device, or
   type a time: `yesterday 3pm`, `tuesday`, `2 hours ago`, `last 24h`,
   `2026-10-25 14:00`. A moment opens the hour around it.
-- **Pulse** (Activity): new connections and DHCP as sensors deliver them, whatever
+- **Live** (Activity): new connections and DHCP as sensors deliver them, whatever
   the window. Pause holds lines back; it shows the newest 500 and counts the rest.
 - **Passport** (Devices, or "Open its passport" in a device's details): who a device
   is, when it's busy, how this week compares with the last and what's new since,

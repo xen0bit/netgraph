@@ -4,6 +4,8 @@ import "./styles/base.css";
 import "./styles/components.css";
 import "./styles/shell.css";
 import "./styles/workspace.css";
+import "./styles/map.css";
+import "./styles/views.css";
 import { loadMe } from "./core/auth";
 import "./core/prefs";
 import { listen } from "./core/route";

@@ -37,7 +37,7 @@ func TestTheUIRendersTextOnly(t *testing.T) {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		if !strings.HasSuffix(p, ".ts") && !strings.HasSuffix(p, ".tsx") || strings.HasSuffix(p, ".test.ts") || strings.HasSuffix(p, ".test.tsx") {
+		if !strings.HasSuffix(p, ".ts") && !strings.HasSuffix(p, ".tsx") && !strings.HasSuffix(p, ".js") || strings.Contains(p, ".test.") {
 			return nil
 		}
 		n++

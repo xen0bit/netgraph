@@ -8,6 +8,8 @@ export interface Sub {
   label: string;
   // The first UI's tab for it, until this view is drawn here.
   classic?: string;
+  // plain views don't answer for a window, in an area whose others do.
+  plain?: boolean;
 }
 
 export interface Area {
@@ -39,7 +41,7 @@ export const areas: Area[] = [
       { id: "", label: "Connections", classic: "flows" },
       { id: "destinations", label: "Destinations", classic: "destinations" },
       { id: "dns", label: "DNS", classic: "dns" },
-      { id: "live", label: "Live", classic: "pulse" },
+      { id: "live", label: "Live", classic: "pulse", plain: true },
       { id: "facts", label: "Facts", classic: "facts" },
       { id: "internet", label: "Internet", classic: "quality" },
     ],
@@ -54,8 +56,8 @@ export const areas: Area[] = [
       { id: "", label: "Devices", classic: "devices" },
       { id: "programs", label: "Programs", classic: "processes" },
       { id: "presence", label: "Presence", classic: "presence" },
-      { id: "confirm", label: "To confirm", classic: "links" },
-      { id: "passport", label: "Passport", classic: "passport" },
+      { id: "confirm", label: "To confirm", classic: "links", plain: true },
+      { id: "passport", label: "Passport", classic: "passport", plain: true },
     ],
   },
   {
@@ -77,9 +79,9 @@ export const areas: Area[] = [
     windowed: true,
     primary: true,
     subs: [
-      { id: "", label: "Inbox", classic: "findings" },
+      { id: "", label: "Inbox", classic: "findings", plain: true },
       { id: "anomalies", label: "Anomalies", classic: "anomalies" },
-      { id: "incidents", label: "Incidents", classic: "incidents" },
+      { id: "incidents", label: "Incidents", classic: "incidents", plain: true },
       { id: "insights", label: "Insights", classic: "insights" },
     ],
   },
@@ -88,9 +90,14 @@ export const areas: Area[] = [
     label: "Rules",
     icon: "rules",
     group: "Control",
+    windowed: true,
     subs: [
-      { id: "", label: "Policy", classic: "policy" },
-      { id: "lists", label: "Blocklists and profiles", classic: "manage" },
+      { id: "", label: "Policy builder", classic: "policy" },
+      { id: "saved", label: "Saved policies", classic: "manage", plain: true },
+      { id: "blocklists", label: "Blocklists", classic: "manage", plain: true },
+      { id: "profiles", label: "Profiles", classic: "manage", plain: true },
+      { id: "decisions", label: "Decisions", classic: "manage" },
+      { id: "dns", label: "DNS", classic: "settings", plain: true },
     ],
   },
   {
@@ -98,10 +105,11 @@ export const areas: Area[] = [
     label: "VPN",
     icon: "vpn",
     group: "Control",
+    windowed: true,
     subs: [
       { id: "", label: "Sessions", classic: "sessions" },
-      { id: "users", label: "Users", classic: "vpnusers" },
-      { id: "listeners", label: "Listeners", classic: "edges" },
+      { id: "users", label: "Users", classic: "vpnusers", plain: true },
+      { id: "listeners", label: "Listeners", classic: "edges", plain: true },
     ],
   },
   {

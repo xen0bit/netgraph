@@ -7,7 +7,7 @@ disk. Optional **host agents** on laptops and servers name the program
 behind each connection a sensor saw ([below](#host-agents)).
 
 The simplest way to put any of them on a machine is **netgraph-client**: install
-it once, enroll it with a token from Fleet → Clients, and it runs the sensor,
+it once, enroll it with a token from Fleet → Machines, and it runs the sensor,
 agent, edge or VPN connection the server asks for, from signed releases the
 server keeps, and follows the server's upgrades ([clients.md](clients.md)). The
 sections below install each binary on its own, which still works.

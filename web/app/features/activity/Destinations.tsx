@@ -1,5 +1,5 @@
 import { bytes, stamp } from "../../core/format";
-import { setQuery } from "../../core/route";
+import { route, setQuery } from "../../core/route";
 import { Badge } from "../../ui/Badge";
 import { type Column, DataTable } from "../../ui/DataTable";
 import { some, Sub } from "../cells";
@@ -35,6 +35,18 @@ const columns: Column<Dest>[] = [
 ];
 
 export function Destinations() {
-  const t = useTable<Dest>("destinations", "destinations", columns, [1000, 100000]);
-  return <DataTable name="destinations" rows={t.rows} columns={columns} limit={t.limit} exportKind="destinations" loading={t.loading} onOpen={(d) => setQuery({ open: idOf(d) })} />;
+  const group = route.value.query.get("dgroup") ?? "";
+  const t = useTable<Dest>("destinations", "destinations", columns, [1000, 100000], group ? { group } : undefined);
+  return (
+    <>
+      <label class="muted field-inline">
+        Group
+        <select id="dest-group" class="input" aria-label="Group destinations" value={group} onChange={(e) => setQuery({ dgroup: e.currentTarget.value || null })}>
+          <option value="">by name</option>
+          <option value="site">by site</option>
+        </select>
+      </label>
+      <DataTable name="destinations" rows={t.rows} columns={columns} limit={t.limit} exportKind="destinations" loading={t.loading} onOpen={(d) => setQuery({ open: idOf(d) })} />
+    </>
+  );
 }

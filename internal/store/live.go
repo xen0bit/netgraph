@@ -91,6 +91,21 @@ func (b *broker) publish(evs []LiveEvent) {
 	}
 }
 
+// FleetEvents are the live event types about the fleet rather than traffic:
+// a client reported, an edge confirmed a version, a VPN session opened or
+// ended. The live feed sends them apart from ingest, so a page that follows
+// the fleet needn't redraw on every packet batch.
+var FleetEvents = map[string]bool{"client": true, "edge": true, "session": true}
+
+// PublishFleet tells whoever listens that something in the fleet changed,
+// naming it. It carries no more than a name: a page asks again for the rest.
+func (s *Store) PublishFleet(kind, name string) {
+	if !FleetEvents[kind] {
+		return
+	}
+	s.sub.publish([]LiveEvent{{Type: kind, TS: s.Now().UnixMilli(), Label: name}})
+}
+
 // Subscribe returns a channel of ingested-event batches and a function
 // that ends the subscription.
 func (s *Store) Subscribe() (<-chan []LiveEvent, func()) {

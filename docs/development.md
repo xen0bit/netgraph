@@ -29,7 +29,7 @@
 | `internal/tui` | the terminal UI |
 | `internal/oui` | the embedded IEEE MAC registry (`make oui.update`) |
 | `internal/testutil` | scripted pcap scenarios built with real implementations |
-| `web/` | the browser UI: `src/` as it is, and `app/`, the one replacing it (TypeScript and Preact, bundled with bun into `dist/next`, served at `/next/`; `docs/ui.md`). `make web.build` assembles `dist/` |
+| `web/` | the browser UI: `app/` (TypeScript and Preact, `docs/ui.md`), bundled with bun into `dist/` by `make web.build` |
 | `test/lab` | the Docker lab |
 | `test/edge` | the edge lab: a real WireGuard client through `netgraph-edge` (`make edge.lab`) |
 | `test/e2e` | end to end through the web UI: onboarding links, a listener, a VPN, a session, forgetting (`make e2e.lab`) |

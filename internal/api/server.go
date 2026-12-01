@@ -265,7 +265,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	if r.Method == http.MethodHead && (r.URL.Path == "/api/v1/live" || r.URL.Path == "/api/v1/export") {
 		w.Header().Set("Allow", "GET")
 		httpError(w, http.StatusMethodNotAllowed, errors.New("HEAD is not supported for this endpoint"))
@@ -1982,8 +1982,25 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 			}
 		case <-coalesce.C:
 			if len(pending) > 0 {
-				b, _ := json.Marshal(pending)
-				fmt.Fprintf(w, "event: ingest\ndata: %s\n\n", b)
+				// The fleet's events go apart from traffic's: a page that
+				// follows machines needn't redraw on every batch.
+				var fleet, ingest []store.LiveEvent
+				for _, e := range pending {
+					if store.FleetEvents[e.Type] {
+						fleet = append(fleet, e)
+					} else {
+						ingest = append(ingest, e)
+					}
+				}
+				for _, part := range []struct {
+					name string
+					evs  []store.LiveEvent
+				}{{"ingest", ingest}, {"fleet", fleet}} {
+					if len(part.evs) > 0 {
+						b, _ := json.Marshal(part.evs)
+						fmt.Fprintf(w, "event: %s\ndata: %s\n\n", part.name, b)
+					}
+				}
 				pending = pending[:0]
 				wrote = true
 			}
@@ -1999,7 +2016,6 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 }
 
 const noWebPage = `<!doctype html><meta charset="utf-8"><title>netgraph</title>
-<style>body{font:15px system-ui;margin:3rem auto;max-width:40rem;color:#222;background:#fff}code{background:#eee;padding:.1em .3em}</style>
 <h1>netgraph</h1><p>This build has no web UI embedded. Build it with <code>make web.build</code> and
 <code>-tags embed_web</code>, or run <code>netgraph serve -web-dir web/dist</code>. The API is at <code>/api/v1/</code>.</p>`
 
@@ -2019,15 +2035,10 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := fs.Stat(s.cfg.Web, p)
 	if err != nil || st.IsDir() {
-		// Client-side routes, never a directory listing. The UI being built
-		// beside the first one has its own page, under /next/.
-		p = "index.html"
-		if q := strings.TrimPrefix(path.Clean(r.URL.Path), "/"); q == "next" || strings.HasPrefix(q, "next/") {
-			p = "next/index.html"
-		}
+		p = "index.html" // client-side routes, never a directory listing
 	}
 	switch {
-	case strings.Contains(p, "/assets/") || strings.HasPrefix(p, "assets/"):
+	case strings.HasPrefix(p, "assets/"):
 		// Named by their content's hash: a file there never changes.
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	case strings.HasSuffix(p, ".html") || strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css"):

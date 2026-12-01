@@ -4,14 +4,23 @@ import { api, busy, needsSignIn, signOut, updated } from "../core/api";
 import { can, me } from "../core/auth";
 import { clock } from "../core/format";
 import { navMode, theme } from "../core/prefs";
-import { go, route } from "../core/route";
+import { carried, go, route } from "../core/route";
 import { Kitchen } from "../features/dev/Kitchen";
 import { AreaPage } from "../features/AreaPage";
-import { built } from "../features/areas";
+import { built, pages } from "../features/areas";
 import { Placeholder } from "../features/Placeholder";
 import { Workspace } from "../workspace/Workspace";
+import { newFindings, pollFindingCount } from "../features/findings/Findings";
+import { AskDialog, openAsk } from "../features/command/Ask";
+import { Palette, togglePalette } from "../features/command/Palette";
+import { Search } from "../features/command/Search";
+import { privacyOn } from "../features/settings/privacy";
+import { useKeys } from "./keys";
 import { Button, IconButton } from "../ui/Button";
 import { AskHost } from "../ui/Dialog";
+import { MenuHost } from "../ui/Menu";
+import { Dialogs } from "../features/dialogs/dialogs";
+import { AutopsyDialog } from "../features/entity/Autopsy";
 import { Icon } from "../ui/icons";
 import { ToastHost } from "../ui/Toast";
 import { type Area, areaOf, areas } from "./nav";
@@ -20,7 +29,8 @@ import { SignIn } from "./SignIn";
 const version = signal<string>("");
 
 function href(path: string[]): string {
-  return `#/${path.map(encodeURIComponent).join("/")}`;
+  const q = carried(route.value.query).toString();
+  return `#/${path.map(encodeURIComponent).join("/")}${q ? `?${q}` : ""}`;
 }
 
 function NavLink({ a, current, onPick }: { a: Area; current: boolean; onPick?: () => void }) {
@@ -35,11 +45,20 @@ function NavLink({ a, current, onPick }: { a: Area; current: boolean; onPick?: (
     >
       <Icon name={a.icon} />
       <span class="nav-label">{a.label}</span>
+      {a.id === "findings" && newFindings.value > 0 && (
+        <span id="findings-count" class="nav-count" title={`${newFindings.value} new`}>
+          {newFindings.value > 99 ? "99+" : newFindings.value}
+        </span>
+      )}
     </a>
   );
 }
 
+// Wireless shows once a sensor has heard Wi-Fi: most networks never will.
+const hasWifi = signal(false);
+
 function visible(a: Area): boolean {
+  if (a.id === "wireless" && !hasWifi.value && route.value.path[0] !== "wireless") return false;
   return !a.role || can(a.role);
 }
 
@@ -117,11 +136,20 @@ function Header() {
           <span class="brand-dot" aria-hidden="true" />
           netgraph
         </span>
+        <Search />
       </div>
       <div class="topbar-right">
-        <a class="btn btn-ghost btn-sm" href="../" title="The current web UI, while this one is being built">
-          <span>Classic UI</span>
-        </a>
+        {privacyOn.value && (
+          <Button id="privacy-off" size="sm" class="privacy-chip" title="Names and addresses are stand-ins. Click to turn off." onClick={() => (privacyOn.value = false)}>
+            Privacy mode
+          </Button>
+        )}
+        <Button id="palette-open" size="sm" variant="ghost" title="Commands, places and times (Ctrl+K)" aria-label="Open the command palette" onClick={() => togglePalette(true)}>
+          <kbd>Ctrl K</kbd>
+        </Button>
+        <Button id="ask-open" size="sm" variant="ghost" title="Ask netgraph (?)" onClick={() => (openAsk())}>
+          Ask
+        </Button>
         <IconButton id="theme" icon={themeIcon[theme.value]} label={themeSays[theme.value]} onClick={() => (theme.value = themeNext[theme.value])} />
         {m && (
           <span class="who" title={m.via === "open" ? "No sign-in: the server runs with -no-auth" : undefined}>
@@ -173,13 +201,27 @@ function View() {
   if (r.path[0] === "dev" && r.path[1] === "ui") return <Kitchen />;
   const { area, sub } = areaOf(r.path);
   if (me.value === undefined) return <div class="page-loading" aria-busy="true" />;
+  const One = r.path[2] ? pages[area.id]?.[r.path[1] ?? ""] : undefined;
+  if (One && (!area.role || can(area.role))) return <One key={r.path[2]} name={r.path[2]!} />;
   if (area.role && !can(area.role)) return <Placeholder area={area} sub={sub} denied />;
   const page = <AreaPage area={area} sub={sub} views={built[area.id] ?? {}} />;
-  return area.windowed ? <Workspace>{page}</Workspace> : page;
+  return area.windowed && !sub.plain ? <Workspace>{page}</Workspace> : page;
 }
 
 export function Shell() {
   const { area } = areaOf(route.value.path);
+  useKeys();
+  useEffect(() => {
+    api
+      .get<unknown[]>("wifi", { query: { from: "-90d", limit: 1 } })
+      .then((w) => (hasWifi.value = !!w?.length))
+      .catch(() => undefined);
+  }, [me.value?.role]);
+  useEffect(() => {
+    pollFindingCount(true);
+    const t = setInterval(() => pollFindingCount(), 30_000);
+    return () => clearInterval(t);
+  }, []);
   useEffect(() => {
     api
       .get<{ version: string }>("version")
@@ -205,6 +247,11 @@ export function Shell() {
       <BottomBar current={area.id} />
       <SignIn />
       <AskHost />
+      <Dialogs />
+      <AskDialog />
+      <Palette />
+      <AutopsyDialog />
+      <MenuHost />
       <ToastHost />
     </div>
   );

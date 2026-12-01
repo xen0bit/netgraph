@@ -26,7 +26,7 @@ describe("routes", () => {
     const r = parse("#tab=flows&from=a&to=b&q=port:443&sort=bytes&junk=1");
     expect([...r.query.keys()].sort()).toEqual(["from", "q", "sort", "to"]);
     expect(parse("#from=a&to=b&open=device:aa").path).toEqual(["map"]);
-    expect(parse("#tab=sensors").query.get("kind")).toBe("sensor");
+    expect(parse("#tab=sensors").path).toEqual(["fleet", "sensors"]);
     expect(parse("#tab=nonsense").path).toEqual(["home"]);
   });
 

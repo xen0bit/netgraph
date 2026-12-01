@@ -9,7 +9,7 @@ import (
 
 // The filter box's grammar, which the TUI and the web UI share: "key:value"
 // terms, a bare word for a name, an address or MAC typed bare, and "-" in front
-// of a term to leave out what it matches. web/src/js/filters.js reads the same
+// of a term to leave out what it matches. web/app/core/filters.ts reads the same
 // text into the same API parameters; testdata/filtertext.json holds both to it.
 
 // filterAliases are other spellings of a key.
