@@ -27,6 +27,7 @@ import (
 
 	"github.com/xen0bit/netgraph/internal/clientproto"
 	"github.com/xen0bit/netgraph/internal/edgeconf"
+	"github.com/xen0bit/netgraph/internal/nebulacert"
 	"github.com/xen0bit/netgraph/internal/store"
 )
 
@@ -47,6 +48,10 @@ import (
 //     client polls. One taken back before it runs out (the machine forgotten,
 //     disconnected, or holding a new key) goes on the revocation list the CA
 //     signs, which the listener gets with the next bundle.
+//   - Nebula gets a certificate the server's Nebula CA signs for the X25519
+//     key the client made (its WireGuard key), naming an overlay address from
+//     the lighthouse's network. The lighthouse trusts that CA, and refuses a
+//     revoked certificate by fingerprint (its blocklist).
 //   - WireGuard and AmneziaWG keep their peers (wgpeers.go): a peer for the
 //     key the client made, and for AmneziaWG the listener's disguise.
 //
@@ -66,6 +71,7 @@ const (
 	credPlain                        // a secret the edge needs as it is
 	credCert                         // a certificate for the client's key
 	credPeer                         // a WireGuard peer
+	credNebula                       // a Nebula certificate for the client's X25519 key
 )
 
 // managedProto is how a protocol's client is told to connect.
@@ -105,13 +111,13 @@ var managedProtos = map[string]managedProto{
 	"openvpn":    {kind: credCert, server: "remote", port: "port", ca: "ca", copy: []string{"cipher", "auth", "key-direction"}, copyFiles: []string{"tls-auth", "tls-crypt"}, trust: "ca", crl: "crl-verify"},
 	"wireguard":  {kind: credPeer},
 	"amneziawg":  {kind: credPeer},
+	"nebula":     {kind: credNebula},
 }
 
 // notManaged says why a protocol isn't offered to managed clients.
 var notManaged = map[string]string{
 	"masque": "its one bearer token is shared by every client, so a forgotten machine couldn't be shut out",
 	"l2tpv3": "it has no authentication to give a machine",
-	"nebula": "its lighthouse reports no sessions and can't refuse a forgotten machine's certificate",
 	"ssh":    "its clients choose their own tunnel address",
 	"toy":    "it's a test protocol",
 }
@@ -244,6 +250,7 @@ func (s *Server) ensureVPNCRL(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	revoked, _ = splitRevoked(revoked)
 	kept, err := s.cfg.Store.VPNCRL(ctx)
 	if err != nil {
 		return err
@@ -253,6 +260,21 @@ func (s *Server) ensureVPNCRL(ctx context.Context) error {
 		return err
 	}
 	return s.cfg.Store.SetVPNCRL(ctx, crl)
+}
+
+// splitRevoked splits what's revoked into X.509 serials and Nebula
+// fingerprints (sorted).
+func splitRevoked(all map[string]time.Time) (x509 map[string]time.Time, nebula []string) {
+	x509 = map[string]time.Time{}
+	for k, v := range all {
+		if fp, ok := strings.CutPrefix(k, store.NebulaRevokedPrefix); ok {
+			nebula = append(nebula, fp)
+		} else {
+			x509[k] = v
+		}
+	}
+	slices.Sort(nebula)
+	return x509, nebula
 }
 
 // signingCRL is the revocation list for a bundle being signed, which only
@@ -271,6 +293,7 @@ func (s *Server) signingCRL(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	revoked, _ = splitRevoked(revoked)
 	kept, err := s.cfg.Store.VPNCRL(ctx)
 	if err != nil {
 		return "", err
@@ -480,6 +503,8 @@ func (s *Server) managedVPN(ctx context.Context, c store.Client, cred store.Clie
 			}
 			v.Secret = cred.Secret
 		}
+	case credNebula:
+		return s.managedNebula(ctx, c, cred, rep, l, v)
 	case credCert:
 		v.CertOption, v.KeyOption = "cert", "key"
 		if rep.VPNCSR != "" {
@@ -501,6 +526,115 @@ func (s *Server) managedVPN(ctx context.Context, c store.Client, cred store.Clie
 		v.Cert = cred.Cert
 	}
 	return v, cred, changed, nil
+}
+
+// managedNebula is a Nebula client's profile: a certificate for its X25519
+// key naming an overlay address on the lighthouse's network, the lighthouse
+// as its static host, and the client's routes beyond the overlay through it.
+func (s *Server) managedNebula(ctx context.Context, c store.Client, cred store.ClientVPNCred, rep clientproto.Report, l *draftListener, v *clientproto.VPN) (*clientproto.VPN, store.ClientVPNCred, bool, error) {
+	pub, err := base64.StdEncoding.DecodeString(rep.VPNKey)
+	if err != nil || len(pub) != 32 {
+		return nil, cred, false, nil // nothing to certify until it reports its key
+	}
+	lh, err := nebulacert.ParsePEM(l.Files["cert"])
+	if err != nil || len(lh.Networks) == 0 {
+		return nil, cred, false, fmt.Errorf("listener %q: its own Nebula certificate (cert): %v", l.Name, err)
+	}
+	overlay := lh.Networks[0]
+	changed := false
+	addr, err := netip.ParseAddr(cred.Address)
+	if err != nil || !overlay.Contains(addr) {
+		if addr, err = s.nebulaAddress(ctx, c, overlay); err != nil {
+			return nil, cred, false, err
+		}
+		cred.Address, cred.Cert, changed = addr.String(), "", true
+	}
+	if cred.Cert == "" || cred.KeySum != rep.VPNKey || time.Until(cred.NotAfter) < certRenew {
+		caPEM, keyPEM, err := s.cfg.Store.NebulaCA(ctx, makeNebulaCA)
+		if err != nil {
+			return nil, cred, false, err
+		}
+		ca, err := nebulacert.ParsePEM(caPEM)
+		if err != nil {
+			return nil, cred, false, err
+		}
+		key, err := nebulacert.ParseCAKeyPEM(keyPEM)
+		if err != nil {
+			return nil, cred, false, err
+		}
+		cert, err := nebulacert.Issue(ca, key, managedUser(c.Name), netip.PrefixFrom(addr, overlay.Bits()), pub, time.Now().Add(certLife))
+		if err != nil {
+			return nil, cred, false, err
+		}
+		cred.Cert, cred.NotAfter, cred.KeySum, changed = cert.PEM(), cert.NotAfter, rep.VPNKey, true
+	}
+	caPEM, err := s.cfg.Store.NebulaCACert(ctx)
+	if err != nil {
+		return nil, cred, false, err
+	}
+	host, port := splitEndpoint(c.VPN.Endpoint)
+	if port == "" {
+		port = "4242"
+	}
+	lhAddr := overlay.Addr()
+	v.Options = map[string]string{
+		"static-hosts": lhAddr.String() + "=" + net.JoinHostPort(host, port),
+		"lighthouses":  lhAddr.String(),
+		"listen":       ":0",
+	}
+	var unsafe []string
+	for _, r := range c.VPN.Routes {
+		if p, err := netip.ParsePrefix(r); err == nil && p.Addr().Is4() && !overlay.Overlaps(p) {
+			unsafe = append(unsafe, p.Masked().String()+"="+lhAddr.String())
+		}
+	}
+	if len(unsafe) > 0 {
+		v.Options["unsafe-routes"] = strings.Join(unsafe, ",")
+	}
+	trust := l.Files["ca"]
+	if trust != "" && !strings.HasSuffix(trust, "\n") {
+		trust += "\n"
+	}
+	v.Files = map[string]string{"ca": trust + caPEM, "cert": cred.Cert}
+	v.NebulaKeyOption = "key"
+	return v, cred, changed, nil
+}
+
+// nebulaAddress is a free overlay address for a client, from the top of the
+// lighthouse's network down: neither the lighthouse's nor another managed
+// client's on that listener. A person's own hosts should keep to the bottom.
+func (s *Server) nebulaAddress(ctx context.Context, c store.Client, overlay netip.Prefix) (netip.Addr, error) {
+	creds, err := s.cfg.Store.ClientVPNCreds(ctx, c.VPN.Edge)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	taken := map[netip.Addr]bool{overlay.Addr(): true}
+	for _, o := range creds {
+		if o.Listener == c.VPN.Listener && o.Client != c.Name {
+			if a, err := netip.ParseAddr(o.Address); err == nil {
+				taken[a] = true
+			}
+		}
+	}
+	base := overlay.Masked().Addr().As4()
+	n := uint32(base[0])<<24 | uint32(base[1])<<16 | uint32(base[2])<<8 | uint32(base[3])
+	size := uint32(1) << (32 - overlay.Bits())
+	for i := size - 2; i >= 1 && i < size; i-- {
+		v := n + i
+		a := netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+		if !taken[a] {
+			return a, nil
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("the overlay %s has no address left for a managed client", overlay)
+}
+
+func makeNebulaCA() (string, string, error) {
+	ca, key, err := nebulacert.NewCA("netgraph VPN clients CA", time.Now().AddDate(20, 0, 0))
+	if err != nil {
+		return "", "", err
+	}
+	return ca.PEM(), nebulacert.CAKeyPEM(key), nil
 }
 
 // splitEndpoint is host and port from "host", "host:port" or "[v6]:port".
@@ -570,6 +704,30 @@ func expandManaged(l *edgeconf.Listener, mc managedSigning) error {
 			}
 			l.Files[m.crl] = mc.crl
 		}
+	case credNebula:
+		if l.Files["cert"] == "" || l.Files["ca"] == "" {
+			return errors.New("nebula takes managed clients only as a lighthouse with its own ca, cert and key")
+		}
+		if mc.nebulaCA == "" {
+			return errors.New("the server has no Nebula CA yet") // ensureVPNCA makes it first
+		}
+		l.Files = maps.Clone(l.Files)
+		t := l.Files["ca"]
+		if !strings.HasSuffix(t, "\n") {
+			t += "\n"
+		}
+		l.Files["ca"] = t + mc.nebulaCA
+		if len(mc.nebulaBlocked) > 0 {
+			l.Options = maps.Clone(l.Options)
+			if l.Options == nil {
+				l.Options = map[string]string{}
+			}
+			list := mc.nebulaBlocked
+			if own := l.Options["blocklist"]; own != "" {
+				list = append([]string{own}, list...)
+			}
+			l.Options["blocklist"] = strings.Join(list, ",")
+		}
 	}
 	return nil
 }
@@ -635,11 +793,22 @@ func (s *Server) ensureVPNCA(ctx context.Context, draft []byte) error {
 		return nil // the signer says what's wrong with it
 	}
 	for _, l := range d.Listeners {
-		if m, err := managedFor(l.Protocol); l.ManagedClients && err == nil && m.kind == credCert {
+		m, err := managedFor(l.Protocol)
+		if !l.ManagedClients || err != nil {
+			continue
+		}
+		switch m.kind {
+		case credCert:
 			if _, _, err := s.vpnCA(ctx); err != nil {
 				return err
 			}
-			return s.ensureVPNCRL(ctx)
+			if err := s.ensureVPNCRL(ctx); err != nil {
+				return err
+			}
+		case credNebula:
+			if _, _, err := s.cfg.Store.NebulaCA(ctx, makeNebulaCA); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

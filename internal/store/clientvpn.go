@@ -2,11 +2,15 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"time"
+
+	"github.com/xen0bit/netgraph/internal/nebulacert"
 )
 
 // ClientVPNCred is what a client's vpn role authenticates with on a listener
@@ -23,6 +27,8 @@ type ClientVPNCred struct {
 	Cert      string
 	KeySum    string
 	NotAfter  time.Time
+	// Address is a Nebula client's overlay address, as its certificate names it.
+	Address string
 }
 
 // PutClientVPNCred records a client's credential, replacing what it had. A
@@ -42,12 +48,12 @@ func (s *Store) PutClientVPNCred(ctx context.Context, c ClientVPNCred) error {
 }
 
 func putClientVPNCredTx(ctx context.Context, tx *sql.Tx, c ClientVPNCred, na int64) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO client_vpn_creds (client, edge, listener, protocol, secret, verifier, secret_sum, cert, key_sum, not_after, updated)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO client_vpn_creds (client, edge, listener, protocol, secret, verifier, secret_sum, cert, key_sum, not_after, address, updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (client) DO UPDATE SET edge = excluded.edge, listener = excluded.listener, protocol = excluded.protocol,
 		secret = excluded.secret, verifier = excluded.verifier, secret_sum = excluded.secret_sum, cert = excluded.cert,
-		key_sum = excluded.key_sum, not_after = excluded.not_after, updated = excluded.updated`,
-		c.Client, c.Edge, c.Listener, c.Protocol, c.Secret, c.Verifier, c.SecretSum, c.Cert, c.KeySum, na, time.Now().UnixMilli())
+		key_sum = excluded.key_sum, not_after = excluded.not_after, address = excluded.address, updated = excluded.updated`,
+		c.Client, c.Edge, c.Listener, c.Protocol, c.Secret, c.Verifier, c.SecretSum, c.Cert, c.KeySum, na, c.Address, time.Now().UnixMilli())
 	return err
 }
 
@@ -68,7 +74,8 @@ func (s *Store) DeleteClientVPNCred(ctx context.Context, client string) error {
 // or has run out. "" revokes it whatever it is.
 func revokeVPNCertTx(ctx context.Context, tx *sql.Tx, client, keep string) error {
 	var edge, listener, certPEM, keySum string
-	err := tx.QueryRowContext(ctx, `SELECT edge, listener, cert, key_sum FROM client_vpn_creds WHERE client = ?`, client).Scan(&edge, &listener, &certPEM, &keySum)
+	var notAfter int64
+	err := tx.QueryRowContext(ctx, `SELECT edge, listener, cert, key_sum, not_after FROM client_vpn_creds WHERE client = ?`, client).Scan(&edge, &listener, &certPEM, &keySum, &notAfter)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && certPEM == "") {
 		return nil
 	} else if err != nil {
@@ -81,6 +88,17 @@ func revokeVPNCertTx(ctx context.Context, tx *sql.Tx, client, keep string) error
 	if b == nil {
 		return nil
 	}
+	if b.Type == nebulacert.CertBanner {
+		// A Nebula certificate is named by its fingerprint, which a
+		// lighthouse's blocklist takes.
+		if notAfter <= time.Now().UnixMilli() {
+			return nil
+		}
+		sum := sha256.Sum256(b.Bytes)
+		_, err := tx.ExecContext(ctx, `INSERT INTO vpn_revoked (serial, client, not_after, revoked) VALUES (?, ?, ?, ?) ON CONFLICT (serial) DO NOTHING`,
+			NebulaRevokedPrefix+hex.EncodeToString(sum[:]), client, notAfter, time.Now().UnixMilli())
+		return err
+	}
 	cert, err := x509.ParseCertificate(b.Bytes)
 	if err != nil || cert.SerialNumber == nil || !time.Now().Before(cert.NotAfter) {
 		return nil
@@ -88,6 +106,42 @@ func revokeVPNCertTx(ctx context.Context, tx *sql.Tx, client, keep string) error
 	_, err = tx.ExecContext(ctx, `INSERT INTO vpn_revoked (serial, client, not_after, revoked) VALUES (?, ?, ?, ?) ON CONFLICT (serial) DO NOTHING`,
 		cert.SerialNumber.Text(16), client, cert.NotAfter.UnixMilli(), time.Now().UnixMilli())
 	return err
+}
+
+// NebulaRevokedPrefix marks a revoked Nebula certificate in VPNRevoked: its
+// fingerprint follows. Every other entry is an X.509 serial, in hex.
+const NebulaRevokedPrefix = "nebula:"
+
+// NebulaCA is the server's Nebula CA, made by mk and kept the first time one
+// is asked for.
+func (s *Store) NebulaCA(ctx context.Context, mk func() (cert, key string, err error)) (string, string, error) {
+	var cert, key string
+	err := s.r.QueryRowContext(ctx, `SELECT cert, key FROM nebula_ca WHERE id = 1`).Scan(&cert, &key)
+	if err == nil {
+		return cert, key, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", "", err
+	}
+	if cert, key, err = mk(); err != nil {
+		return "", "", err
+	}
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO nebula_ca (id, cert, key, created) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+		cert, key, time.Now().UnixMilli()); err != nil {
+		return "", "", err
+	}
+	err = s.r.QueryRowContext(ctx, `SELECT cert, key FROM nebula_ca WHERE id = 1`).Scan(&cert, &key)
+	return cert, key, err
+}
+
+// NebulaCACert is the Nebula CA's certificate, "" when none was made yet.
+func (s *Store) NebulaCACert(ctx context.Context) (string, error) {
+	var cert string
+	err := s.r.QueryRowContext(ctx, `SELECT cert FROM nebula_ca WHERE id = 1`).Scan(&cert)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return cert, err
 }
 
 // VPNRevoked lists the revoked certificates that haven't run out yet, by
@@ -161,7 +215,7 @@ func (s *Store) ClientVPNCreds(ctx context.Context, edge string) ([]ClientVPNCre
 }
 
 func (s *Store) clientVPNCreds(ctx context.Context, where string, args ...any) ([]ClientVPNCred, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT client, edge, listener, protocol, secret, verifier, secret_sum, cert, key_sum, not_after
+	rows, err := s.r.QueryContext(ctx, `SELECT client, edge, listener, protocol, secret, verifier, secret_sum, cert, key_sum, not_after, address
 		FROM client_vpn_creds `+where+` ORDER BY client`, args...)
 	if err != nil {
 		return nil, err
@@ -171,7 +225,7 @@ func (s *Store) clientVPNCreds(ctx context.Context, where string, args ...any) (
 	for rows.Next() {
 		var c ClientVPNCred
 		var na int64
-		if err := rows.Scan(&c.Client, &c.Edge, &c.Listener, &c.Protocol, &c.Secret, &c.Verifier, &c.SecretSum, &c.Cert, &c.KeySum, &na); err != nil {
+		if err := rows.Scan(&c.Client, &c.Edge, &c.Listener, &c.Protocol, &c.Secret, &c.Verifier, &c.SecretSum, &c.Cert, &c.KeySum, &na, &c.Address); err != nil {
 			return nil, err
 		}
 		if na > 0 {

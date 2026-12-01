@@ -2,8 +2,10 @@ package clientproto
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -93,6 +95,15 @@ func (v *VPN) Profile(dir, secret, keyPEM, wgKey string) (files map[string][]byt
 			return nil, "", err
 		}
 		if err := put(v.KeyOption, keyPEM); err != nil {
+			return nil, "", err
+		}
+	}
+	if v.NebulaKeyOption != "" {
+		raw, err := base64.StdEncoding.DecodeString(wgKey)
+		if err != nil || len(raw) != 32 {
+			return nil, "", errors.New("no WireGuard key for " + v.Protocol)
+		}
+		if err := put(v.NebulaKeyOption, string(pem.EncodeToMemory(&pem.Block{Type: "NEBULA X25519 PRIVATE KEY", Bytes: raw}))); err != nil {
 			return nil, "", err
 		}
 	}

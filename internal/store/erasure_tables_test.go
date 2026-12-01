@@ -58,6 +58,7 @@ var tableErasure = map[string]string{
 	"wg_peers":          "configuration a person made: forget and purge leave it. Public keys and preshared keys; never a peer's private key",
 	"vpn_ca":            "configuration: forget and purge leave it. The server's VPN CA, which signs managed clients' certificates; never archived",
 	"edge_kicks":        "configuration: forget and purge leave it. Requests to end an open session, for minutes until the edge answers or they expire; no identity beyond the session's row id",
+	"nebula_ca":         "configuration: forget and purge leave it. The server's Nebula CA, which signs managed clients' Nebula certificates; never archived",
 	"vpn_revoked":       "configuration: forget and purge leave it. Serials of managed clients' certificates taken back before they ran out, with the client's name, until they would have; never archived",
 	"client_vpn_creds":  "configuration: forget and purge leave it; forgetting the client deletes its row. A machine's VPN credential: a verifier, or a random secret made for it",
 }

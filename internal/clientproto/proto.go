@@ -86,6 +86,10 @@ type VPN struct {
 	// (AmneziaWG), which never leaves it: the server made a peer for its
 	// public half.
 	WGKeyOption string `json:"wg_key_option,omitempty"`
+	// NebulaKeyOption is the file option taking that same key as Nebula reads
+	// it (a NEBULA X25519 PRIVATE KEY PEM): a Nebula certificate is for the
+	// client's WireGuard key.
+	NebulaKeyOption string `json:"nebula_key_option,omitempty"`
 }
 
 // WireGuard is whether v is a WireGuard peer, connected with a wg-quick config.

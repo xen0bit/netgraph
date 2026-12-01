@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/xen0bit/netgraph/internal/clientproto"
 	"github.com/xen0bit/netgraph/internal/edgeconf"
+	"github.com/xen0bit/netgraph/internal/nebulacert"
 )
 
 func testCertPEM(t *testing.T) (string, string) {
@@ -397,5 +400,96 @@ func TestManagedClientsOnAmneziaWG(t *testing.T) {
 	_ = json.Unmarshal(ok(edgeCall{"GET", "/api/v1/edge/config", edgeCred.Credential, "branch", nil}), &s)
 	if b, _ = edgeconf.Open(pub, s, "branch"); strings.Contains(b.Listeners[0].Options["peers"], clientPub) {
 		t.Error("a disconnected client's peer is still at the edge")
+	}
+}
+
+// Nebula: the server's Nebula CA signs a certificate for the X25519 key the
+// client made (its WireGuard key), naming an overlay address from the
+// lighthouse's network, top down; the lighthouse trusts that CA beside its
+// own, and once the machine is disconnected refuses the certificate by
+// fingerprint.
+func TestManagedClientsOnNebula(t *testing.T) {
+	srv, pubText := edgeServer(t, true)
+	pub, _ := edgeconf.ParsePublicKey(pubText)
+	u := srv.URL
+	ok := func(c edgeCall) []byte {
+		t.Helper()
+		code, body := c.do(t, u)
+		if code/100 != 2 {
+			t.Fatalf("%s %s: %d %s", c.method, c.path, code, body)
+		}
+		return body
+	}
+	var issued struct{ Token string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/edges/branch/enrollment", "adm-tok", "", nil}), &issued)
+	var edgeCred struct{ Credential string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/edge/enroll", "", "", map[string]string{"edge": "branch", "token": issued.Token}}), &edgeCred)
+	bundle := func() edgeconf.Listener {
+		t.Helper()
+		var s edgeconf.Signed
+		_ = json.Unmarshal(ok(edgeCall{"GET", "/api/v1/edge/config", edgeCred.Credential, "branch", nil}), &s)
+		b, err := edgeconf.Open(pub, s, "branch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Listeners[0]
+	}
+
+	// A person's own mesh CA and lighthouse.
+	personCA, personKey, _ := nebulacert.NewCA("home", time.Now().AddDate(1, 0, 0))
+	lhKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	lh, _ := nebulacert.Issue(personCA, personKey, "lighthouse", netip.MustParsePrefix("10.42.0.1/24"), lhKey.PublicKey().Bytes(), time.Now().AddDate(1, 0, 0))
+	ok(edgeCall{"PUT", "/api/v1/edges/branch/config", "adm-tok", "", map[string]any{"listeners": []any{
+		map[string]any{"name": "mesh", "protocol": "nebula", "managed_clients": true, "options": map[string]string{"listen": ":4242"},
+			"files": map[string]string{"ca": personCA.PEM(), "cert": lh.PEM(), "key": nebulacert.KeyPEM(lhKey.Bytes())}},
+	}}})
+
+	var iss struct{ Token string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/clients/box/enrollment", "adm-tok", "", map[string]any{"roles": []string{"vpn"}}}), &iss)
+	var c struct{ Credential string }
+	_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/client/enroll", "", "", map[string]string{"client": "box", "token": iss.Token}}), &c)
+	ck, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	clientPriv, clientPub := wgKey(ck.Bytes()), wgKey(ck.PublicKey().Bytes())
+	manifest := func() *clientproto.VPN {
+		t.Helper()
+		var m clientproto.Manifest
+		_ = json.Unmarshal(ok(edgeCall{"POST", "/api/v1/client/manifest", c.Credential, "", clientproto.Report{Allowed: []string{"vpn"}, VPNKey: clientPub}}), &m)
+		return m.VPN
+	}
+	manifest()
+	ok(edgeCall{"PUT", "/api/v1/clients/box/vpn", "adm-tok", "", map[string]any{"edge": "branch", "listener": "mesh", "endpoint": "vpn.example", "routes": []string{"10.78.0.0/24"}}})
+
+	v := manifest()
+	if v == nil || v.Protocol != "nebula" || v.NebulaKeyOption != "key" {
+		t.Fatalf("box's profile: %+v", v)
+	}
+	if v.Options["static-hosts"] != "10.42.0.1=vpn.example:4242" || v.Options["lighthouses"] != "10.42.0.1" || v.Options["unsafe-routes"] != "10.78.0.0/24=10.42.0.1" {
+		t.Errorf("options %+v", v.Options)
+	}
+	cert, err := nebulacert.ParsePEM(v.Files["cert"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ourCA, err := nebulacert.ParsePEM(strings.TrimPrefix(v.Files["ca"], personCA.PEM()))
+	if err != nil || !strings.HasPrefix(v.Files["ca"], personCA.PEM()) {
+		t.Fatalf("the client's trust: %v", err)
+	}
+	if cert.Name != "box@client" || cert.Networks[0].String() != "10.42.0.254/24" || wgKey(cert.PublicKey) != clientPub || !cert.CheckSignature(ourCA.PublicKey) {
+		t.Fatalf("the certificate: %+v", cert)
+	}
+	files, _, err := v.Profile("/state/vpn", "", "", clientPriv)
+	if err != nil || !strings.Contains(string(files["/state/vpn/files/key"]), "NEBULA X25519 PRIVATE KEY") {
+		t.Fatalf("profile: %v", err)
+	}
+	if again := manifest(); again.Files["cert"] != v.Files["cert"] {
+		t.Error("a new certificate for the same key, well within its life")
+	}
+	l := bundle()
+	if !strings.Contains(l.Files["ca"], ourCA.PEM()) || !strings.HasPrefix(l.Files["ca"], personCA.PEM()) || l.Options["blocklist"] != "" {
+		t.Fatalf("the lighthouse: ca %q, blocklist %q", l.Files["ca"], l.Options["blocklist"])
+	}
+	ok(edgeCall{"DELETE", "/api/v1/clients/box/vpn", "adm-tok", "", nil})
+	if got := bundle().Options["blocklist"]; got != cert.Fingerprint() {
+		t.Errorf("blocklist after disconnecting: %q, want %s", got, cert.Fingerprint())
 	}
 }

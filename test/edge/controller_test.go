@@ -4,15 +4,19 @@ package edge
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/xen0bit/netgraph/internal/edgeconf"
+	"github.com/xen0bit/netgraph/internal/nebulacert"
 )
 
 // The WireGuard listener's own key. Its one peer, wg-laptop, is made by the
@@ -81,8 +85,23 @@ func labListeners(t *testing.T, wan string) []labListener {
 		l.Share = &edgeconf.Share{Port: 7443, Names: []string{name + ".vpn.example.com"}}
 		return l
 	}
+	// A Nebula lighthouse, from a mesh CA made here, whose certificate names
+	// the inside network it routes for.
+	meshCA, meshKey, err := nebulacert.NewCA("edge-lab mesh", time.Now().AddDate(0, 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lhKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	lh, err := nebulacert.Issue(meshCA, meshKey, "lighthouse", netip.MustParsePrefix("10.42.0.1/24"), lhKey.PublicKey().Bytes(), time.Now().AddDate(0, 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lh.Subnets = []netip.Prefix{netip.MustParsePrefix("10.78.0.0/24")}
+	lh.Sign(meshKey)
 	return []labListener{
 		ssl,
+		managed(nat(edgeconf.Listener{Name: "mesh", Protocol: "nebula", Options: map[string]string{"listen": "0.0.0.0:4242", "tun": "nb-mesh"},
+			Files: map[string]string{"ca": meshCA.PEM(), "cert": lh.PEM(), "key": nebulacert.KeyPEM(lhKey.Bytes())}})),
 		nat(edgeconf.Listener{Name: "office", Protocol: "wireguard", Options: map[string]string{
 			"private-key": wgServerPrivate, "address": "10.10.10.1/24", "listen-port": "51820", "tun": "wg-office"}}),
 		// IKE has one pair of ports, so the one IKEv2 listener takes alice by

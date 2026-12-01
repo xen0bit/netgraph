@@ -215,6 +215,7 @@ connects as `<name>@client`:
 | Protocols | The machine proves itself with | What the server keeps |
 |---|---|---|
 | WireGuard | its own key; the server makes a peer for its public half | the peer and its preshared key |
+| Nebula | a certificate the server's Nebula CA signs for its own X25519 key, naming an address from the top of the lighthouse's network | the certificate; the Nebula CA |
 | AmneziaWG | the same, with the listener's disguise (`type-*`, `pad-*`) in its profile | the peer and its preshared key |
 | IKEv2, OpenVPN | a certificate the server's VPN CA signs for a key the client made | the certificate; the CA |
 | AnyConnect, GlobalProtect, Fortinet, Pulse, Cisco | a random secret the server made for it | a bcrypt verifier |
@@ -236,10 +237,9 @@ connects as `<name>@client`:
 - **Verifying the edge:** the client checks it against the listener's own
   certificate, or, for L2TP and Cisco, the group key their protocols share.
 
-MASQUE (one token shared by every client), L2TPv3 (no authentication), Nebula
-(its lighthouse reports no sessions, and can't refuse a forgotten machine's
-certificate) and SSH (its clients choose their own tunnel address) aren't
-offered to managed clients.
+MASQUE (one token shared by every client), L2TPv3 (no authentication) and SSH
+(its clients choose their own tunnel address) aren't offered to managed
+clients.
 
 The connection routes only the listener's subnet, or the routes the admin
 named: it's never full-tunnel unless the routes say `0.0.0.0/0`. It reconnects
@@ -270,3 +270,14 @@ private key is the `NETGRAPH_RELEASE_KEY` secret and is never on a server.
 
 The server offers its own version if it has it, and otherwise the newest it
 keeps. Fleet → Clients says which, and which machines are on another.
+
+### Nebula
+
+A Nebula listener is a lighthouse with its own `ca`, `cert` and `key`. With
+`"managed_clients": true` it also trusts the server's Nebula CA, and each
+machine gets a certificate for its own key, named `<name>@client`, with an
+address taken from the top of the lighthouse's network down: keep a person's
+own hosts at the bottom. The client's routes beyond the overlay go through the
+lighthouse (`unsafe-routes`), so the lighthouse's certificate must name those
+networks (Nebula's unsafe networks). A machine forgotten, disconnected or
+re-keyed has its certificate's fingerprint on the lighthouse's `blocklist`.
