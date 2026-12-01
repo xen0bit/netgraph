@@ -51,6 +51,38 @@ web/app/
 - **Roles.** Nothing a role decides is drawn until `/api/v1/me` has answered
   (`core/auth.ts`, `can()`). The server checks every request anyway.
 
+## Windowed areas
+
+Map, Activity, Devices, Wireless and Findings answer for a window of time. They
+share one head (`web/app/workspace`):
+
+- **The window.** Presets, the exact times, half a window back or on, zoom out,
+  and Live or Refresh. A link with no `from`/`to` is Live, ending now.
+- **The timeline.** The window's traffic: drag across it to zoom into a slice.
+  Under it is everything the server holds: click or drag there to move the
+  window.
+- **The filter.** The server's grammar (`core/filters.ts`, held to
+  `internal/model/testdata/filtertext.json`), with suggestions, chips and saved
+  views.
+- **The summary** of the window.
+
+The window, the filter and a table's sort are all in the link: `from`, `to`,
+`span`, `q` and `sort=<table>.<column>.<dir>`. Changing them replaces the
+history entry, so Back leaves the view, not the last tweak. `core/useApi.ts`
+asks again when any of them changes, and drops an answer that arrives after a
+newer question.
+
+Tables are `ui/DataTable`:
+- sorting, on the server when the table is capped;
+- "Load more";
+- a column picker kept per table;
+- CSV (formula-safe), JSON and "All CSV";
+- a cell's term into or out of the filter;
+- rows that open with a click or Enter;
+- long tables drawn as they scroll near.
+
+A row opens its details in a drawer (`open=` in the link); Escape closes it.
+
 ## Rules
 
 `web/rules_test.go` checks these in every file under `web/app`:
@@ -96,6 +128,12 @@ classes:
 - `.sidebar a.nav-link[data-area]`;
 - `[role=tab][data-tab]`;
 - `[data-sign-out]`;
-- `.who .badge` (the role).
+- `.who .badge` (the role);
+- `#t-<table>` and `#tt-<table>` (a table and its tools);
+- `tbody tr[data-i]`, `thead button.sort[data-col]`, `[data-csv]`, `[data-term]`;
+- `#filter`, `#filter-suggest`, `#filter-chips`;
+- `#live`, `#refresh`, `#back`, `.presets button[data-span]`;
+- `#summary`;
+- `#panel`, `#panel-body` (a row's details).
 
 Keep these working, or change the tests with them.

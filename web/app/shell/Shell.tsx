@@ -6,7 +6,10 @@ import { clock } from "../core/format";
 import { navMode, theme } from "../core/prefs";
 import { go, route } from "../core/route";
 import { Kitchen } from "../features/dev/Kitchen";
+import { AreaPage } from "../features/AreaPage";
+import { built } from "../features/areas";
 import { Placeholder } from "../features/Placeholder";
+import { Workspace } from "../workspace/Workspace";
 import { Button, IconButton } from "../ui/Button";
 import { AskHost } from "../ui/Dialog";
 import { Icon } from "../ui/icons";
@@ -171,7 +174,8 @@ function View() {
   const { area, sub } = areaOf(r.path);
   if (me.value === undefined) return <div class="page-loading" aria-busy="true" />;
   if (area.role && !can(area.role)) return <Placeholder area={area} sub={sub} denied />;
-  return <Placeholder area={area} sub={sub} />;
+  const page = <AreaPage area={area} sub={sub} views={built[area.id] ?? {}} />;
+  return area.windowed ? <Workspace>{page}</Workspace> : page;
 }
 
 export function Shell() {
