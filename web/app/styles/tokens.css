@@ -1,0 +1,71 @@
+/* The design tokens: every colour, size and shadow the UI uses is one of these.
+   One set for light, one for dark; nothing else names a colour. */
+@layer tokens, base, components, shell, views;
+
+@layer tokens {
+  :root {
+    --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+    /* Type scale */
+    --text-xs: 11.5px;
+    --text-sm: 12.5px;
+    --text-md: 13.5px;
+    --text-lg: 15px;
+    --text-xl: 18px;
+    --text-2xl: 22px;
+    --leading: 1.45;
+
+    /* Spacing: a 4 px scale */
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 20px;
+    --sp-6: 24px;
+    --sp-8: 32px;
+    --sp-10: 40px;
+
+    --radius-sm: 4px;
+    --radius: 6px;
+    --radius-lg: 10px;
+    --control-h: 30px;
+    --sidebar-w: 216px;
+    --rail-w: 56px;
+    --header-h: 48px;
+
+    /* Colours: light-dark() picks by the colour scheme, which follows the
+       system unless a person chose one (data-theme on the root). */
+    color-scheme: light dark;
+    --bg: light-dark(#f7f8fa, #0d1014);
+    --surface: light-dark(#ffffff, #14181e);
+    --surface-2: light-dark(#f1f3f6, #1a1f27);
+    --surface-3: light-dark(#e7eaef, #232a34);
+    --fg: light-dark(#16191d, #e7eaee);
+    --fg-2: light-dark(#4b5563, #aab2bd);
+    --fg-3: light-dark(#6b7280, #8590a0);
+    --border: light-dark(#dde1e7, #29303a);
+    --border-strong: light-dark(#c3c9d2, #3a4350);
+    --accent: light-dark(#2457d6, #6d9cff);
+    --accent-hover: light-dark(#1d48b5, #8db1ff);
+    --accent-fg: light-dark(#ffffff, #0a1020);
+    --accent-soft: light-dark(#e6edfc, #1b2944);
+    --ok: light-dark(#157f3b, #6fd391);
+    --ok-soft: light-dark(#e3f4e9, #13301f);
+    --warn: light-dark(#a15c07, #f2bd5c);
+    --warn-soft: light-dark(#fbf0dc, #3a2a0c);
+    --err: light-dark(#b42318, #ff8a80);
+    --err-soft: light-dark(#fce8e6, #3d1715);
+    --info: light-dark(#3b5bdb, #8da6ff);
+    --info-soft: light-dark(#e7ecfd, #1b2448);
+    --focus: light-dark(#2457d6, #8db1ff);
+    /* light-dark() takes colours only: shadows take theirs from here. */
+    --shadow-c: light-dark(rgb(16 24 40 / 10%), rgb(0 0 0 / 45%));
+    --shadow-c2: light-dark(rgb(16 24 40 / 16%), rgb(0 0 0 / 60%));
+    --shadow-1: 0 1px 3px var(--shadow-c);
+    --shadow-2: 0 8px 26px var(--shadow-c2);
+    --overlay: light-dark(rgb(16 24 40 / 40%), rgb(0 0 0 / 55%));
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+}

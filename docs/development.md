@@ -29,7 +29,7 @@
 | `internal/tui` | the terminal UI |
 | `internal/oui` | the embedded IEEE MAC registry (`make oui.update`) |
 | `internal/testutil` | scripted pcap scenarios built with real implementations |
-| `web/` | the browser UI (`src/`; `make web.build` assembles `dist/`) |
+| `web/` | the browser UI: `src/` as it is, and `app/`, the one replacing it (TypeScript and Preact, bundled with bun into `dist/next`, served at `/next/`; `docs/ui.md`). `make web.build` assembles `dist/` |
 | `test/lab` | the Docker lab |
 | `test/edge` | the edge lab: a real WireGuard client through `netgraph-edge` (`make edge.lab`) |
 | `test/e2e` | end to end through the web UI: onboarding links, a listener, a VPN, a session, forgetting (`make e2e.lab`) |
@@ -40,7 +40,8 @@
 
 ```sh
 make build         # bin/netgraph (no embedded UI), bin/netgraph-sensor and bin/netgraph-agent
-make build-full    # bin/netgraph with the web UI and ASN table embedded (needs Go, gzip and curl)
+make build-full    # bin/netgraph with the web UI and ASN table embedded (needs Go, bun, gzip and curl)
+make web.check     # the new web UI's types and unit tests (bun)
 make asn.fetch     # download the ASN table builds embed, if missing (make asn.update: again)
 make cross         # compile every release target
 make demo          # demo capture, database and server on 127.0.0.1:8443

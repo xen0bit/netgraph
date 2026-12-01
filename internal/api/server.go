@@ -2019,9 +2019,18 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := fs.Stat(s.cfg.Web, p)
 	if err != nil || st.IsDir() {
-		p = "index.html" // client-side routes, never a directory listing
+		// Client-side routes, never a directory listing. The UI being built
+		// beside the first one has its own page, under /next/.
+		p = "index.html"
+		if q := strings.TrimPrefix(path.Clean(r.URL.Path), "/"); q == "next" || strings.HasPrefix(q, "next/") {
+			p = "next/index.html"
+		}
 	}
-	if p == "index.html" || strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css") {
+	switch {
+	case strings.Contains(p, "/assets/") || strings.HasPrefix(p, "assets/"):
+		// Named by their content's hash: a file there never changes.
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	case strings.HasSuffix(p, ".html") || strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css"):
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	if strings.HasSuffix(p, ".webmanifest") {

@@ -30,7 +30,7 @@ before:
     - go mod tidy
     - go vet ./...
     # The web UI (static files) is embedded in netgraph, so it has
-    # to exist before the build. Needs only Go and gzip.
+    # to exist before the build. Needs Go and bun (web/package.json).
     - make web.build
     # So is the network (AS) table: downloaded from iptoasn.com at release
     # time, so each release carries a current one. Needs curl.

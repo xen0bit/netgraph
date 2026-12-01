@@ -9,17 +9,26 @@
 # Released images are built by goreleaser from its own binaries instead
 # (deploy/goreleaser.Dockerfile); this file is for local use and test/lab.
 
+# The web UI being built beside the first one is bundled with bun.
+FROM oven/bun:1.4.4-alpine AS web
+WORKDIR /web
+COPY web/package.json web/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY web/ ./
+RUN bun run build
+
 FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum* ./
 RUN go mod download
 COPY . .
+COPY --from=web /web/dist/next /web-next
 ARG VERSION=dev
 ENV CGO_ENABLED=0
 # The ASN table is embedded when the context has one (make asn.fetch first);
 # this build does not download it, so the lab stays offline.
 RUN tags=embed_web; [ -s internal/asn/ip2asn-combined.tsv.gz ] && [ -s internal/asn/ip2asn.date ] && tags=$tags,embed_asn; \
-    make web.build \
+    make web.old && cp -r /web-next web/dist/next \
  && go build -trimpath -ldflags "-s -w -X github.com/xen0bit/netgraph/internal/buildinfo.Version=${VERSION}" \
         -o /out/netgraph-sensor ./cmd/netgraph-sensor \
  && go build -trimpath -tags $tags -ldflags "-s -w -X github.com/xen0bit/netgraph/internal/buildinfo.Version=${VERSION}" \
