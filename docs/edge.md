@@ -151,6 +151,7 @@ was proved.
 | Cisco IPsec | phase 2 completes, after XAuth proved the user and Mode-Config gave their address | the XAuth username (`password`) | the client deletes the IKE SA; or a client silent for 150 s (asked after 30 s with R-U-THERE) is ended (`unreachable`, timed at its last authenticated packet); or the listener stops |
 | L2TP/IPsec | PPP's MS-CHAPv2 proved the user and IPCP brought their address up | the username (`password`) | PPP or the L2TP tunnel ends, or the client deletes the IKE SA |
 | Nebula (lighthouse) | a handshake proves a host's certificate, which chains to the lighthouse's CAs and isn't on its `blocklist` | the certificate's name (`certificate`) | the host's tunnel goes idle (`expired`), stops answering probes (`unreachable`), or the host closes it |
+| SSH | the client's first packet binds the tunnel address it chose, after SSH authentication | the password's user (`password`), or the key's SHA256 fingerprint (`public-key`) with its authorized_keys comment as the name | the connection or its tunnel channel ends |
 | SoftEther | the login's challenge proves the password, and the session is given an address (`10.70.0.x`; veepin's server names it in the welcome, as the segment has no DHCP) | the username (`password`) | the connection ends |
 | IKEv2 | IKE_AUTH assigns an address | the EAP username (`eap-mschapv2`), or the IKE identity a certificate matched (`certificate`) or the PSK covered (`psk`) | the peer's Delete ends the IKE SA and its lease goes back to the pool; or a peer silent through the liveness checks (`dpd-delay`, `dpd-timeout`: 30 s and 150 s by default) is ended (`unreachable`, timed at its last authenticated packet); or the listener stops. An IKE SA rekey moves the session with the lease |
 
@@ -331,7 +332,8 @@ Sessions follow the raw records for retention, and `db purge` removes them.
 
 This is the first slice of the edge (see AGENTS.md, "vpn/ and the edge"):
 
-- Sessions for the other protocols (SSH, MASQUE, L2TPv3).
+- Sessions for MASQUE (one token shared by every client) and L2TPv3 (no
+  authentication): neither proves who is there.
 - Sharing a port by anything but the name a client asks for: two TLS
   listeners on one name, or a client that sends none, need ports of their own.
 - QR codes for anything but a WireGuard profile and a client's onboarding link.

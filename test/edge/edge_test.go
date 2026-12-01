@@ -108,6 +108,7 @@ func TestEdgeLab(t *testing.T) {
 	// EDGELAB_MANAGED_ONLY=1 runs only the netgraph-clients, for working on them.
 	if os.Getenv("EDGELAB_MANAGED_ONLY") != "" {
 		managedClients(t)
+		sshSession(t)
 		return
 	}
 
@@ -217,4 +218,5 @@ func TestEdgeLab(t *testing.T) {
 	compose(t, "up", "-d", "--no-deps", "edge")
 	reconfigure(t)
 	managedClients(t)
+	sshSession(t)
 }

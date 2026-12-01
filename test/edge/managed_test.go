@@ -204,3 +204,63 @@ func outerOf(endpoint string) string {
 	}
 	return strings.Replace(host, ".10", ".60", 1) + ":"
 }
+
+// sshSession connects veepin's SSH client to the edge's SSH listener by
+// password: the session is kate's, by password, holding the address the
+// client chose, and an admin can disconnect it.
+func sshSession(t *testing.T) {
+	t.Run("ssh", func(t *testing.T) {
+		prof := `{"name":"lab-ssh","protocol":"ssh","options":{"server":"198.18.1.10","port":"2222","user":"kate","password":"deckard","insecure":"true","address":"10.22.22.7/24"}}`
+		compose(t, "exec", "-T", "managed", "mkdir", "-p", "/run/ssh/profiles")
+		writeInto(t, "managed", "/run/ssh/profiles/lab-ssh.json", prof)
+		compose(t, "exec", "-d", "managed", "sh", "-c",
+			"VEEPIN_PROFILE_DIR=/run/ssh/profiles veepin connect lab-ssh -full-tunnel=false -route 10.78.0.0/24 >/tmp/ssh.log 2>&1")
+		defer func() {
+			if t.Failed() {
+				out, _ := composeErr("exec", "-T", "managed", "cat", "/tmp/ssh.log")
+				t.Logf("veepin:\n%s", out)
+			}
+			_, _ = composeErr("exec", "-T", "managed", "pkill", "-INT", "veepin")
+			waitFor(t, "veepin to stop", 30*time.Second, func() bool {
+				_, err := composeErr("exec", "-T", "managed", "pgrep", "veepin")
+				return err != nil
+			})
+		}()
+		waitFor(t, "kate to reach the inside network over SSH", time.Minute, func() bool {
+			_, err := composeErr("exec", "-T", "managed", "ping", "-c1", "-W1", "10.78.0.30")
+			return err == nil
+		})
+		var held session
+		waitFor(t, "kate's SSH session at the server", time.Minute, func() bool {
+			all, err := sessions()
+			if err != nil {
+				return false
+			}
+			for _, s := range all {
+				if s.Listener == "tunnel" && s.End == nil {
+					held = s
+					return true
+				}
+			}
+			return false
+		})
+		if held.Protocol != "ssh" || held.User != "kate" || held.Auth != "password" || len(held.Prefixes) != 1 || held.Prefixes[0] != "10.22.22.7/32" || !strings.HasPrefix(held.Outer, "198.18.1.60:") {
+			t.Errorf("kate's session: %+v", held)
+		}
+		if _, err := adminCall("POST", fmt.Sprintf("/api/v1/vpn/sessions/%d/disconnect", held.ID), nil); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "kate's session to end as kicked", time.Minute, func() bool {
+			all, err := sessions()
+			if err != nil {
+				return false
+			}
+			for _, s := range all {
+				if s.ID == held.ID {
+					return s.End != nil && s.Reason == "kicked"
+				}
+			}
+			return false
+		})
+	})
+}
