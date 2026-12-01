@@ -483,13 +483,15 @@ func TestBookmarkUsesAppDialog(t *testing.T) {
 	})()`, dataEnd-864e5, dataEnd+1000, readToken))
 }
 
-// The Ask box does not promise what Ask cannot do.
+// The Ask box does not promise what Ask cannot do. The questions name a
+// window ending now ("the last day"), not "today": just after midnight the
+// lab's data is yesterday's, and "today" asked about nothing.
 func TestAskDoesWhatItsPlaceholderSays(t *testing.T) {
 	s := open(t, window()+"&tab=devices", "")
 	s.settle()
 	s.run(chromedp.Click(`#ask-open`, chromedp.ByQuery))
 	s.waitFor("the dialog", `document.querySelector("#ask-dialog").open`)
-	s.run(chromedp.SendKeys(`#ask-q`, "what did the printer do today?"+kb.Enter, chromedp.ByQuery))
+	s.run(chromedp.SendKeys(`#ask-q`, "what did the printer do in the last day?"+kb.Enter, chromedp.ByQuery))
 	s.waitFor("the answer", `document.querySelector("#ask-answer").textContent.includes("BRN001BA9")`)
 	s.waitFor("a citation", `!!document.querySelector("#ask-answer .cite")`)
 	var text string
@@ -499,7 +501,7 @@ func TestAskDoesWhatItsPlaceholderSays(t *testing.T) {
 	}
 	// A device with connections gets a small map of them.
 	s.eval(`document.querySelector("#ask-q").value = ""`, nil)
-	s.run(chromedp.SendKeys(`#ask-q`, "who was the biggest uploader today?"+kb.Enter, chromedp.ByQuery))
+	s.run(chromedp.SendKeys(`#ask-q`, "who was the biggest uploader in the last day?"+kb.Enter, chromedp.ByQuery))
 	s.waitFor("the mini map", `!document.querySelector("#ask-map").hidden && Number(document.querySelector("#ask-map canvas")?.dataset.nodes) > 1`)
 	// Two questions, and no map for no one device.
 	s.eval(`document.querySelector("#ask-q").value = ""`, nil)

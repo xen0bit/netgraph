@@ -566,3 +566,9 @@ body[data-role="viewer"] .fleet-settings button[type="submit"], body[data-role="
 .dns-add input[name="pattern"] { flex: 1 1 12rem; }
 button.small { padding: 0.1rem 0.5rem; font-size: var(--text-sm); }
 @media (max-width: 600px) { .dns-numbers { grid-template-columns: repeat(2, 1fr); } }
+.listener-card { border: 1px solid var(--bg-3); border-radius: 6px; margin: 10px 0; padding: 8px 12px; }
+.listener-card legend { font-weight: 600; padding: 0 4px; }
+.listener-card .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; }
+.listener-card label.block { display: block; margin: 6px 0; }
+.listener-card label.block textarea, .listener-card label.block input { display: block; width: 100%; box-sizing: border-box; }
+.listener-file { margin: 6px 0; }

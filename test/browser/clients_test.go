@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -154,4 +155,55 @@ func TestQRCodeMatchesAnotherEncoder(t *testing.T) {
 	if !none {
 		t.Error("2332 bytes made a code, or 2331 didn't")
 	}
+}
+
+// A machine's VPN, from its panel: picking an edge lists only the listeners
+// that take it (WireGuard always, others with managed_clients), says what it
+// would get, and fills in a shared port's name as where to reach it.
+// Connected, the panel says how it connects.
+func TestClientVPNFromItsPanel(t *testing.T) {
+	dir := t.TempDir()
+	key, tok := filepath.Join(dir, "edge.key"), filepath.Join(dir, "ingest.token")
+	if out, err := exec.Command(server, "edge", "keygen", "-out", key).CombinedOutput(); err != nil {
+		t.Fatalf("keygen: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(tok, []byte("vpn-ingest-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	url := startServer(t, "-token-file", tok, "-edge-key-file", key)
+	s := openAt(t, url, "tab=clients", "")
+	s.waitFor("the clients view", `!!document.querySelector("[data-client-add]")`)
+	var setup string
+	s.run(chromedp.Evaluate(`(async () => {
+		const call = async (method, path, body, auth) => {
+			const h = {"Content-Type": "application/json"};
+			if (auth) h.Authorization = "Bearer " + auth;
+			const r = await fetch("/api/v1/" + path, {method, headers: h, body: body && JSON.stringify(body)});
+			if (!r.ok) throw new Error(method + " " + path + ": " + r.status + " " + await r.text());
+			return r.status === 204 ? null : r.json();
+		};
+		await call("POST", "edges/branch/enrollment", {});
+		await call("PUT", "edges/branch/config", {listeners: [
+			{name: "office", protocol: "wireguard", options: {"private-key": "+IRmjL6NRpthikeXn+jGUJNLe1ZJKQaqeWubiG9+GHs=", address: "10.10.10.1/24", "listen-port": "51820"}},
+			{name: "sstp", protocol: "sstp", managed_clients: true, options: {port: "4443", user: "grace", password: "hopper"}, share: {port: 443, names: ["sstp.example.com"]}, files: {cert: "CERT", key: "KEY"}},
+			{name: "ssl", protocol: "anyconnect", options: {port: "8443", user: "carol", password: "x"}, files: {cert: "CERT", key: "KEY"}}]});
+		const iss = await call("POST", "clients/box/enrollment", {roles: ["vpn"]});
+		const c = await call("POST", "client/enroll", {client: "box", token: iss.token});
+		await call("POST", "client/manifest", {allowed: ["vpn"], vpn_key: "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg="}, c.credential);
+		return "ok"; })()`, &setup, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }))
+	if setup != "ok" {
+		t.Fatalf("setup: %s", setup)
+	}
+	s.eval(`document.querySelector("#refresh").click()`, nil)
+	s.waitFor("box in the list", `[...document.querySelectorAll("table.clients tr[data-client]")].some((r) => r.textContent.includes("box"))`)
+	s.eval(`[...document.querySelectorAll("table.clients tr[data-client]")].find((r) => r.textContent.includes("box")).click()`, nil)
+	s.waitFor("the listeners that take it", `(() => { const sel = document.querySelector("#panel-body [data-vpn-listener]");
+		if (!sel) return false;
+		const names = [...sel.options].map((o) => o.value);
+		return names.length === 2 && names.includes("office") && names.includes("sstp"); })()`)
+	s.eval(`(() => { const sel = document.querySelector("#panel-body [data-vpn-listener]"); sel.value = "sstp"; sel.dispatchEvent(new Event("change")); return true; })()`, nil)
+	s.waitFor("the shared port's name as the endpoint", `(() => { const f = document.querySelector("#panel-body [data-client-vpn]");
+		return f.endpoint.value === "sstp.example.com:443" && document.querySelector("#panel-body [data-vpn-listener-hint]").textContent.includes("secret the edge holds"); })()`)
+	s.eval(`document.querySelector("#panel-body [data-client-vpn]").requestSubmit()`, nil)
+	s.waitFor("connected, as the machine", `document.querySelector("#panel-body")?.textContent.includes("over SSTP, as box@client, with a secret the edge holds made for this machine")`)
 }

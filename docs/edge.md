@@ -133,6 +133,23 @@ listener stops.
 stops it, and a changed one restarts only that listener.
 Listener files hold keys: keep the directory `0700` and its files `0600`.
 
+## Editing listeners
+
+Under Fleet → Edges, **Listeners** opens an edge's configuration as one form
+per listener: its name and protocol, whether it takes managed netgraph-clients,
+NAT out of a WAN, a shared port and the names it takes there, its options as
+`key = value` lines, and each file option's content (typed, pasted, or loaded
+from a file). Users from the server and an access policy are under "Users and
+access". The form says what the protocol can do (take managed clients, take
+users, share a TLS port) and offers only what applies. **Edit as JSON** shows
+the same configuration as the API takes it, for anything the form doesn't
+cover; fields the form doesn't know are kept. **Sign and save** signs the next
+version.
+
+A machine's own panel under Fleet → Clients connects its vpn role: pick an
+edge, and it lists that edge's listeners that take the machine, what the
+machine would get on each, and, for a shared port, the name to reach it at.
+
 ## What a session is
 
 A session opens when a handshake proves an identity and closes when that

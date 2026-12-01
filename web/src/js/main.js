@@ -17,7 +17,8 @@ import { typeBadge, typeWhy, profileForm, presenceHTML, linksHTML, qualityHTML }
 import { Pulse } from "./pulse.js";
 import { processesSpec, programDetail } from "./processes.js";
 import { sessionsSpec, sessionDetail } from "./vpn.js";
-import { edgesHTML, issuedHTML, editorHTML, listenersText, usersHTML, peersHTML, madeHTML } from "./edges.js";
+import { edgesHTML, issuedHTML, editorHTML, usersHTML, peersHTML, madeHTML } from "./edges.js";
+import { mount as mountListeners, takesMachine, suggestedEndpoint, protocolOf } from "./listeners.js";
 import { clientsHTML, issuedHTML as clientIssuedHTML, onboardURL, clientDetail } from "./clients.js";
 import { qrSVG } from "./qr.js";
 import { blockedBy, settingsHTML as dnsSettingsHTML, homeCard as dnsHomeCard } from "./dns.js";
@@ -873,9 +874,9 @@ async function renderEdges(seq, users = state.tab === "vpnusers") {
   const said = (msg, bad = false) => { const s = $("#edge-said"); s.textContent = msg; s.classList.toggle("inline-error", bad); };
   const showIssued = (r) => { const box = $("#edge-issued"); box.innerHTML = issuedHTML(r, location.origin); box.hidden = false; };
   const openPeers = async (name) => {
-    const peers = await send("GET", `edges/${encodeURIComponent(name)}/peers`);
+    const [peers, bundle] = await Promise.all([send("GET", `edges/${encodeURIComponent(name)}/peers`), send("GET", `edges/${encodeURIComponent(name)}/config`).catch(() => null)]);
     const box = $("#edge-editor");
-    box.innerHTML = peersHTML(name, peers || []);
+    box.innerHTML = peersHTML(name, peers || [], bundle?.listeners || []);
     box.dataset.edge = name;
     box.hidden = false;
   };
@@ -883,7 +884,9 @@ async function renderEdges(seq, users = state.tab === "vpnusers") {
     const bundle = await send("GET", `edges/${encodeURIComponent(name)}/config`);
     const box = $("#edge-editor");
     box.innerHTML = editorHTML(name, bundle);
-    box.querySelector("textarea").value = listenersText(bundle);
+    // Kept on the form, which outlives a refresh of the list around it.
+    const form = box.querySelector("[data-edge-save]");
+    form.readListeners = mountListeners(form, bundle.listeners || [], (m) => said(m, true));
     box.hidden = false;
   };
   el.onsubmit = async (e) => {
@@ -938,7 +941,7 @@ async function renderEdges(seq, users = state.tab === "vpnusers") {
         return;
       }
       let listeners;
-      try { listeners = JSON.parse(save.listeners.value); } catch (err) { said(`Not JSON: ${err.message}`, true); return; }
+      try { listeners = save.readListeners(); } catch (err) { said(err.message, true); return; }
       const name = save.dataset.edgeSave;
       const r = await send("PUT", `edges/${encodeURIComponent(name)}/config`, { listeners });
       await renderEdges(refreshSeq);
@@ -981,7 +984,11 @@ async function renderEdges(seq, users = state.tab === "vpnusers") {
         await send("DELETE", `edges/${encodeURIComponent(b.dataset.edgeDelete)}`);
         await renderEdges(refreshSeq);
         said(`Forgot ${b.dataset.edgeDelete}.`);
-      } else if (b.hasAttribute("data-edge-close")) $("#edge-editor").hidden = true;
+      } else if (b.hasAttribute("data-edge-close")) {
+        // Emptied, not just hidden: what it held (listener secrets) leaves the page.
+        $("#edge-editor").hidden = true;
+        $("#edge-editor").replaceChildren();
+      }
     } catch (err) { said(err.message, true); }
   };
 }
@@ -1051,6 +1058,45 @@ function openClient(name) {
   body.innerHTML = clientDetail(c, clientsCache.dist, clientsCache.edges, can("admin"));
   const said = (msg, bad = false) => { const s = body.querySelector("[data-client-panel-said]"); if (s) { s.textContent = msg; s.classList.toggle("inline-error", bad); } };
   const again = async () => { await renderClients(refreshSeq); openClient(name); };
+  // The listeners of the chosen edge that take this machine, with what it
+  // would get on each and where it reaches it.
+  const edgeSel = body.querySelector("[data-vpn-edge]");
+  const pickListeners = async () => {
+    const sel = body.querySelector("[data-vpn-listener]");
+    if (!edgeSel || !sel) return;
+    let ls = [];
+    try { ls = ((await send("GET", `edges/${encodeURIComponent(edgeSel.value)}/config`))?.listeners || []).filter(takesMachine); } catch (err) { said(err.message, true); }
+    sel.replaceChildren();
+    for (const l of ls) {
+      const o = document.createElement("option");
+      o.value = l.name;
+      o.textContent = `${l.name} (${protocolOf(l.protocol).label || l.protocol})`;
+      o.dataset.endpoint = suggestedEndpoint(l);
+      o.dataset.kind = protocolOf(l.protocol).managed || "";
+      sel.append(o);
+    }
+    if (!ls.length) {
+      const o = document.createElement("option");
+      o.value = "";
+      o.disabled = o.selected = true;
+      o.textContent = "none takes netgraph-clients";
+      sel.append(o);
+    }
+    pickedListener();
+  };
+  const pickedListener = () => {
+    const o = body.querySelector("[data-vpn-listener]")?.selectedOptions[0];
+    const hint = body.querySelector("[data-vpn-listener-hint]");
+    const ep = body.querySelector("[data-client-vpn] [name=endpoint]");
+    if (!o || !hint) return;
+    hint.textContent = o.dataset.kind ? `It gets a ${o.dataset.kind}.${o.dataset.endpoint ? ` The listener shares a port: reach it at ${o.dataset.endpoint}.` : ""}` : "";
+    if (ep && o.dataset.endpoint && !ep.value) ep.value = o.dataset.endpoint;
+  };
+  if (edgeSel) {
+    edgeSel.onchange = pickListeners;
+    body.querySelector("[data-vpn-listener]").onchange = pickedListener;
+    pickListeners();
+  }
   body.onsubmit = async (e) => {
     e.preventDefault();
     const rolesForm = e.target.closest("[data-client-roles]");
@@ -1065,7 +1111,7 @@ function openClient(name) {
         const routes = String(f.get("routes") || "").split(",").map((x) => x.trim()).filter(Boolean);
         const r = await send("PUT", `clients/${encodeURIComponent(name)}/vpn`, { edge: String(f.get("edge")), listener: String(f.get("listener")).trim(), endpoint: String(f.get("endpoint")).trim(), ...(routes.length ? { routes } : {}) });
         await again();
-        said(`Connected as ${r.vpn.address}; signed version ${r.version} for ${r.vpn.edge}.`);
+        said(`Connected through ${r.vpn.edge}/${r.vpn.listener}${r.vpn.address ? ` as ${r.vpn.address}` : `, as ${name}@client`}; signed version ${r.version} for ${r.vpn.edge}.`);
       }
     } catch (err) { said(err.message, true); }
   };
