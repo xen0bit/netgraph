@@ -329,10 +329,18 @@ func (s *session) point(js string) (x, y float64) {
 	return p.X, p.Y
 }
 
-// mapStill is true once every node is where it's going: a node's place read
-// while it eases in would miss it. (Traffic keeps the map drawing.)
-const mapStill = `(() => { const m = document.querySelector("#diagram").__map;
-	return [...m.nodes.values()].every((d) => d.dying || (Math.abs(d.x - d.tx) < 0.5 && Math.abs(d.y - d.ty) < 0.5)); })()`
+// mapStill is true once every node is where it's going and the view has
+// stopped moving: a node's place read while it eases in, or while the map
+// refits to a box that's still changing (a drawer just closed), would miss
+// it. (Traffic keeps the map drawing, so it samples the view twice, 200 ms
+// apart, rather than waiting for the drawing to stop.)
+const mapStill = `(async () => { const m = document.querySelector("#diagram").__map;
+	const at = () => { const r = m.canvas.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, m.x, m.y, m.scale].join(); };
+	const placed = () => [...m.nodes.values()].every((d) => d.dying || (Math.abs(d.x - d.tx) < 0.5 && Math.abs(d.y - d.ty) < 0.5));
+	if (!placed()) return false;
+	const before = at();
+	await new Promise((r) => setTimeout(r, 200));
+	return placed() && at() === before; })()`
 
 func nodePoint(pick string) string {
 	return `(() => { const m = document.querySelector("#diagram").__map;
@@ -355,6 +363,7 @@ func TestClickNodeOpensDetails(t *testing.T) {
 	s := open(t, window(), "")
 	s.waitFor("the map", nodesDrawn)
 	s.settle()
+	s.waitFor("the map still", mapStill)
 	x, y := s.point(nodePoint(`n.data.kind === "device"`))
 	s.run(chromedp.MouseClickXY(x, y))
 	s.waitFor("the details", `!document.querySelector("#panel").hidden && document.querySelector("#panel h2")?.textContent.length > 0`)
