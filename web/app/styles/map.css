@@ -1,11 +1,15 @@
 @layer views {
-  .map-view { display: flex; flex-direction: column; gap: var(--sp-2); }
+  /* The map takes the whole area: no page width cap, and its canvas grows into
+     whatever height is left under the workspace head. */
+  .page:has(.map-view) { max-width: none; display: flex; flex-direction: column; }
+  .page:has(.map-view) > .page-body, .page:has(.map-view) .tabpanel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .map-view { flex: 1; display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
   .graph-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); font-size: var(--text-sm); }
   .graph-tools .spacer { flex: 1; }
   .g-options { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); }
   #g-more { display: none; }
   .num-input { width: 64px; height: 26px; display: inline-block; }
-  .map-wrap { position: relative; height: max(420px, calc(100vh - 430px)); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); }
+  .map-wrap { position: relative; flex: 1; min-height: 420px; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); }
   .diagram { position: absolute; inset: 0; overflow: hidden; cursor: grab; background: var(--surface); touch-action: none; user-select: none; }
   .diagram [hidden] { display: none !important; }
   .diagram.dragging { cursor: grabbing; }
@@ -84,7 +88,7 @@
     #g-more { display: inline-flex; }
     .g-options { display: none; width: 100%; }
     .graph-tools.open .g-options { display: flex; }
-    .map-wrap { height: max(360px, 60vh); }
+    .map-wrap { flex: none; height: max(360px, 60vh); min-height: 0; }
     .event-rail { margin: var(--sp-2) var(--sp-3) 0; }
     form.profile { grid-template-columns: 1fr; }
   }

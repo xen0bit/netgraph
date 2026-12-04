@@ -127,6 +127,28 @@ func TestLayoutOnALaptop(t *testing.T) {
 	s.noneBad()
 }
 
+// On a large screen the map fills what the workspace head leaves: its full
+// width, and down to the bottom of the window less the notes under it.
+func TestLayoutOnALargeScreen(t *testing.T) {
+	s := open(t, "/map?"+window(), watchPage)
+	s.run(chromedp.EmulateViewport(2560, 1440))
+	s.waitFor("the map", nodesDrawn)
+	var gapRight, gapBelow, scroll float64
+	s.eval(`(() => { const m = document.querySelector("main").getBoundingClientRect(), w = document.querySelector(".map-wrap").getBoundingClientRect(); return m.right - w.right })()`, &gapRight)
+	s.eval(`(() => { const m = document.querySelector("main").getBoundingClientRect(), w = document.querySelector(".map-wrap").getBoundingClientRect(); return m.bottom - w.bottom })()`, &gapBelow)
+	s.eval(`(() => { const m = document.querySelector("main"); return m.scrollHeight - m.clientHeight })()`, &scroll)
+	if gapRight > 80 {
+		t.Errorf("the map stops %.0fpx short of the right edge", gapRight)
+	}
+	if gapBelow > 200 {
+		t.Errorf("the map stops %.0fpx above the bottom", gapBelow)
+	}
+	if scroll > 1 {
+		t.Errorf("the map page scrolls by %.0fpx", scroll)
+	}
+	s.noneBad()
+}
+
 // Signing in: a server that wants a token asks for one before drawing anything
 // a role decides; the token is traded for a session and not kept; the role then
 // decides what's shown; a viewer gets no controls it can't use.
