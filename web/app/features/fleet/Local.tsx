@@ -42,6 +42,13 @@ export function LocalRoles({ c, reload }: { c: Client; reload: () => void }) {
               <span>
                 <b>{label}</b> <span class="muted">{hint}</span> {r?.running ? <Badge tone="ok">running</Badge> : on && off ? <Badge tone="warn">can't run here now</Badge> : null}
                 {off && <div class="sub">{r?.disabled}</div>}
+                {k === "edge" && (c.roles ?? []).includes("edge") && (
+                  <div class="sub">
+                    <a href={`#/fleet/edges/${encodeURIComponent(c.name)}`} data-local-edge-link>
+                      Write its listeners
+                    </a>
+                  </div>
+                )}
               </span>
             </label>
             {r && r.requirements.length > 0 && (
@@ -113,6 +120,39 @@ export function LocalSensor() {
           <b>Promiscuous</b> <span class="muted">for a mirror or SPAN port</span>
         </span>
       </label>
+      {admin && (
+        <div class="row">
+          <Button type="submit" size="sm" variant="primary" disabled={state.pending}>
+            Save
+          </Button>
+          <Said state={state} />
+        </div>
+      )}
+    </form>
+  );
+}
+
+export function LocalAgent() {
+  const loc = useLocal();
+  const l = loc.data?.local;
+  const [cmdlines, setCmdlines] = useState(false);
+  useEffect(() => setCmdlines(!!l?.settings.agent.cmdlines), [l?.settings.agent.cmdlines]);
+  const [state, save] = useAction(async () => {
+    await api.put("local/settings", { ...l?.settings, agent: { cmdlines } });
+    loc.reload();
+    return "Saved. The agent restarts with it.";
+  });
+  if (!l) return null;
+  const admin = can("admin");
+  return (
+    <form data-local-agent class="form" onSubmit={(e) => (e.preventDefault(), void save())}>
+      <label class="role-choice">
+        <input type="checkbox" name="cmdlines" disabled={!admin} checked={cmdlines} onChange={(e) => setCmdlines(e.currentTarget.checked)} />
+        <span>
+          <b>Command lines</b> <span class="muted">send each program's arguments, not only its name: arguments can hold secrets</span>
+        </span>
+      </label>
+      <p class="muted">It reads this machine's processes and never changes its firewall.</p>
       {admin && (
         <div class="row">
           <Button type="submit" size="sm" variant="primary" disabled={state.pending}>

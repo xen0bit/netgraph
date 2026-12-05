@@ -59,6 +59,16 @@ interface holding the default route. It uses the sensor defaults (reverse DNS
 on, 30-second active timeout), and the settings under Fleet → Sensors apply to
 it as to any sensor. Changing its interfaces restarts it.
 
+## The host agent
+
+It names the programs behind this machine's connections, as `netgraph-agent`
+does on Linux. It reads `/proc`, and also the kernel's connection events when
+it has `CAP_BPF` and `CAP_PERFMON`, so short connections are named too. It sends
+a program's name, not its arguments, unless "Command lines" is ticked. It never
+touches the firewall: enforcement stays with the standalone agent's
+`-enforce`. In a container it needs the host's PID namespace (`pid: host`) to
+see anything but itself.
+
 ## The edge (VPN server)
 
 Turn on the edge role, then write its listeners under Fleet → Edges. It runs
