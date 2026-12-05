@@ -1854,6 +1854,8 @@ type DNSServerStatus struct {
 	ListEntries   int                 `json:"list_entries"`
 	RulesAt       int64               `json:"rules_at,omitempty"`
 	RulesError    string              `json:"rules_error,omitempty"`
+	// Error is why the server isn't running as configured, when it isn't.
+	Error string `json:"error,omitempty"`
 }
 
 // DNSUpstreamStatus is one upstream resolver: named by its scheme and host

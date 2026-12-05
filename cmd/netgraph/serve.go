@@ -348,13 +348,13 @@ func runServe(args []string) error {
 		_, err := st.Ingest(ctx, sensor, boot, evs)
 		return err
 	}
-	var dnsCtl *dnsControl
-	if dnsf.listen != "" {
-		if dnsCtl, err = newDNSControl(dnsf, st, sink, localNets, log); err != nil {
-			return err
-		}
-		cfg.DNS = dnsCtl
+	// The DNS server runs as -dns-listen sets it, or as a person sets it in
+	// the web UI (Rules -> DNS); off until one does.
+	dnsMgr, err := newDNSManager(dnsf, st, sink, localNets, log)
+	if err != nil {
+		return err
 	}
+	cfg.DNS, cfg.DNSConfig = dnsMgr, dnsMgr
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	loop, localRT, err := startLocal(ctx, st, *localRoles, *localName, *db, *noAuth, edgeKey, log)
@@ -387,14 +387,7 @@ func runServe(args []string) error {
 	go reloadTokens(ctx, apiSrv, *tokenFile, *readTokenFile, *operatorTokenFile, *adminTokenFile, *agentTokenFile, *noAuth, log)
 	go st.RunRetention(ctx, time.Hour)
 	go runBlocklistRefresh(ctx, st, log)
-	if dnsCtl != nil {
-		go func() {
-			if err := dnsCtl.Run(ctx); err != nil && ctx.Err() == nil {
-				log.Error("dns server", "err", err)
-			}
-		}()
-		log.Info("serving DNS", "listen", dnsf.listen, "block_mode", dnsf.blockMode)
-	}
+	go dnsMgr.Run(ctx)
 	if *netflowListen != "" {
 		go func() {
 			n := &sources.NetFlow{Listen: *netflowListen, Allow: allowExporters, Local: localNets, Sink: sink, Log: log}

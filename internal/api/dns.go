@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,8 +18,18 @@ type DNSServer interface {
 	Reload()
 }
 
+// DNSConfig sets netgraph's own DNS server from the web UI: on or off, where
+// it listens, who it answers, and its upstreams. A custom upstream is stored
+// but never returned.
+type DNSConfig interface {
+	DNSSettings(ctx context.Context) (any, error)
+	ConfigureDNS(ctx context.Context, raw json.RawMessage) error
+}
+
 func (s *Server) registerDNSRoutes() {
 	s.mux.Handle("GET /api/v1/dns/server", s.require(RoleViewer, s.dnsServer))
+	s.mux.Handle("GET /api/v1/dns/server/settings", s.require(RoleViewer, s.dnsSettings))
+	s.mux.Handle("PUT /api/v1/dns/server/settings", s.require(RoleAdmin, s.configureDNS))
 	s.mux.Handle("GET /api/v1/dns/stats", s.require(RoleViewer, s.memoized(false, func(w http.ResponseWriter, r *http.Request) {
 		answer(s, w, r, s.cfg.Store.DNSStats)
 	})))
@@ -35,6 +46,35 @@ func (s *Server) dnsServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, s.cfg.DNS.Status())
+}
+
+func (s *Server) dnsSettings(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.DNSConfig == nil {
+		httpError(w, http.StatusNotFound, errors.New("this server's DNS server can't be configured here"))
+		return
+	}
+	v, err := s.cfg.DNSConfig.DNSSettings(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, v)
+}
+
+func (s *Server) configureDNS(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.DNSConfig == nil {
+		httpError(w, http.StatusNotFound, errors.New("this server's DNS server can't be configured here"))
+		return
+	}
+	var raw json.RawMessage
+	if !jsonBody(w, r, 16<<10, &raw) {
+		return
+	}
+	if err := s.cfg.DNSConfig.ConfigureDNS(r.Context(), raw); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) dnsRules(w http.ResponseWriter, r *http.Request) {

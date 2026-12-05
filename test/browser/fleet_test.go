@@ -228,3 +228,20 @@ func TestSensors(t *testing.T) {
 	s.waitFor("agents", `!!document.querySelector("#t-agents")`)
 	s.noneBad()
 }
+
+// The DNS server turned on from Rules → DNS: a preset upstream, a port of its
+// own; its status follows, and turning it off stops it.
+func TestDNSServerFromTheUI(t *testing.T) {
+	url := tokenServer(t, false)
+	s := openAt(t, url, "/rules/dns", watchPage)
+	s.waitFor("its settings", `!!document.querySelector("form[data-dns-settings]")`)
+	s.clickNow(`form[data-dns-settings] input[name=enabled]`)
+	s.fill(`form[data-dns-settings] input[name=listen]`, "127.0.0.1:0")
+	s.submit(`form[data-dns-settings]`)
+	s.waitFor("saved", `document.querySelector("form[data-dns-settings]").textContent.includes("Saved")`)
+	s.waitFor("it runs", `document.querySelector("#settings-dns").textContent.includes("Listening on udp 127.0.0.1:")`)
+	s.clickNow(`form[data-dns-settings] input[name=enabled]`)
+	s.submit(`form[data-dns-settings]`)
+	s.waitFor("it stops", `document.querySelector("#settings-dns").textContent.includes("Off. Turned on")`)
+	s.noneBad()
+}

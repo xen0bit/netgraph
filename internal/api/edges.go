@@ -70,7 +70,7 @@ func (s *Server) noEdgeKey(w http.ResponseWriter) bool {
 		return true
 	}
 	if s.cfg.EdgeKey == nil {
-		httpError(w, http.StatusServiceUnavailable, errors.New("no edge signing key: start the server with -edge-key-file"))
+		httpError(w, http.StatusServiceUnavailable, errors.New("no edge signing key: start the server with -edge-key-file, or with an ingest token so it makes one"))
 		return true
 	}
 	return false
