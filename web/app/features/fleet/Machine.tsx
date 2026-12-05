@@ -14,7 +14,7 @@ import { Page } from "../../ui/Page";
 import { Said } from "../../ui/Said";
 import { useAction } from "../../ui/action";
 import { toast } from "../../ui/Toast";
-import { LocalRoles, LocalSensor } from "./Local";
+import { LocalAgent, LocalRoles, LocalSensor } from "./Local";
 import { Onboarding, useClients } from "./Machines";
 import { type Client, clientState, type Dist, type Edge, type Listener, protocolOf, roleName, roles, suggestedEndpoint, takesMachine } from "./model";
 
@@ -292,9 +292,14 @@ export function MachinePage({ name }: { name: string }) {
           <Health c={c} />
         </Card>
         {c.local ? (
-          <Card title="Its sensor">
-            <LocalSensor />
-          </Card>
+          <>
+            <Card title="Its sensor">
+              <LocalSensor />
+            </Card>
+            <Card title="Its host agent">
+              <LocalAgent />
+            </Card>
+          </>
         ) : (
           <Card title="VPN">
             <VPN c={c} reload={cs.reload} />

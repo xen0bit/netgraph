@@ -97,7 +97,7 @@ func probe(caps uint64, defRoute string, noAuth, tun, nft, iptables, pidHost boo
 			RoleAgent: roleProbe(RoleAgent,
 				Requirement{Name: "CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH", OK: has(capSysPtrace) && has(capDacReadSearch), Hint: hintPtrace},
 				Requirement{Name: "the host's PID namespace", OK: pidHost, Hint: hintPidHost},
-				Requirement{Name: "CAP_BPF and CAP_PERFMON", OK: has(capBPF) && has(capPerfmon), Optional: true, Hint: hintBPF},
+				Requirement{Name: reqBPF, OK: has(capBPF) && has(capPerfmon), Optional: true, Hint: hintBPF},
 			),
 			RoleEdge: roleProbe(RoleEdge,
 				Requirement{Name: "CAP_NET_ADMIN", OK: has(capNetAdmin), Hint: hintNetAdmin},

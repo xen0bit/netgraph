@@ -69,6 +69,19 @@ type Probe struct {
 	Interfaces []Interface          `json:"interfaces"`
 }
 
+// Has says whether one of a role's requirements, by name, is met.
+func (p Probe) Has(role, name string) bool {
+	for _, r := range p.Roles[role].Requirements {
+		if r.Name == name {
+			return r.OK
+		}
+	}
+	return false
+}
+
+// reqBPF names the agent's optional requirement for connection events.
+const reqBPF = "CAP_BPF and CAP_PERFMON"
+
 // Ready says whether a role's requirements are met.
 func (p Probe) Ready(role string) bool { return p.Roles[role].Ready }
 
