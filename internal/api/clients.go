@@ -112,9 +112,16 @@ func (s *Server) setClientRoles(w http.ResponseWriter, r *http.Request) {
 	if !jsonBody(w, r, 4096, &body) {
 		return
 	}
+	if err := s.localRolesOK(name, body.Roles); err != nil {
+		s.fail(w, err)
+		return
+	}
 	if err := s.cfg.Store.SetClientRoles(r.Context(), name, body.Roles); err != nil {
 		s.fail(w, err)
 		return
+	}
+	if s.cfg.Local != nil && name == s.cfg.Local.Name() {
+		s.cfg.Local.Changed()
 	}
 	s.wake.bump(name)
 	s.cfg.Store.PublishFleet("client", name)

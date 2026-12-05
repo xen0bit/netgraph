@@ -51,6 +51,9 @@ type ShipperConfig struct {
 	// sensor uses it to ignore exactly its own traffic instead of every
 	// flow to the server's address and port.
 	OnDial func(local, remote netip.AddrPort)
+	// Dial, when set, opens every connection to the server instead of the
+	// network: the server's own roles reach it in memory (internal/local).
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Shipper batches events, compresses each batch once, holds sealed batches in
@@ -118,7 +121,9 @@ func NewShipper(cfg ShipperConfig) *Shipper {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = cfg.TLSConfig
 	tr.MaxIdleConns = 2
-	if cfg.OnDial != nil {
+	if cfg.Dial != nil {
+		tr.DialContext = cfg.Dial
+	} else if cfg.OnDial != nil {
 		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := dialer.DialContext(ctx, network, addr)

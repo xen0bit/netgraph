@@ -40,6 +40,8 @@ type Client struct {
 	VPNKey         string                `json:"vpn_key,omitempty"`
 	VPN            *ClientVPN            `json:"vpn,omitempty"`
 	Health         map[string]RoleHealth `json:"health"`
+	// Local marks the server's own machine, whose roles run in-process.
+	Local bool `json:"local,omitempty"`
 }
 
 // RoleHealth is how one of a client's roles is doing, as it last said.
@@ -102,6 +104,11 @@ func (s *Store) IssueClientEnrollment(ctx context.Context, name string, roles []
 	roles, err := ValidRoles(roles)
 	if err != nil {
 		return err
+	}
+	if local, err := s.isLocalClient(ctx, name); err != nil {
+		return err
+	} else if local {
+		return ErrLocalClient
 	}
 	rj, _ := json.Marshal(roles)
 	now := time.Now()
@@ -196,6 +203,11 @@ func (s *Store) edgeFor(ctx context.Context, name string, roles []string) error 
 // DeleteClient revokes a client's credential and forgets it, and forgets the
 // sensor and host agent it ran: what they recorded stays.
 func (s *Store) DeleteClient(ctx context.Context, name string) error {
+	if local, err := s.isLocalClient(ctx, name); err != nil {
+		return err
+	} else if local {
+		return ErrLocalClient
+	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM clients WHERE name = ?`, name)
 		if err != nil {
@@ -225,7 +237,7 @@ func (s *Store) DeleteClient(ctx context.Context, name string) error {
 // Clients lists the enrolled and enrolling clients.
 func (s *Store) Clients(ctx context.Context) ([]Client, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT name, created, roles, enroll_hash IS NOT NULL, enroll_expires, enrolled, last_seen,
-		version, os, arch, allowed, running, vpn_key, vpn, health FROM clients ORDER BY name`)
+		version, os, arch, allowed, running, vpn_key, vpn, health, local FROM clients ORDER BY local DESC, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +249,7 @@ func (s *Store) Clients(ctx context.Context) ([]Client, error) {
 		var expires, enrolled, seen sql.NullInt64
 		var roles, allowed, running, vpn, health string
 		if err := rows.Scan(&c.Name, &created, &roles, &c.AwaitingEnroll, &expires, &enrolled, &seen,
-			&c.Version, &c.OS, &c.Arch, &allowed, &running, &c.VPNKey, &vpn, &health); err != nil {
+			&c.Version, &c.OS, &c.Arch, &allowed, &running, &c.VPNKey, &vpn, &health, &c.Local); err != nil {
 			return nil, err
 		}
 		c.Created = time.UnixMilli(created).UTC()

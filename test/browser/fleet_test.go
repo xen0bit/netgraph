@@ -103,6 +103,25 @@ func TestAddAMachine(t *testing.T) {
 	s.noneBad()
 }
 
+// The server's own machine heads the list; its page offers the roles it can
+// run itself, each with what it needs from the machine, and the interfaces its
+// sensor would capture. It can't be re-enrolled or forgotten.
+func TestTheServersOwnMachine(t *testing.T) {
+	url := tokenServer(t, false)
+	s := openAt(t, url, "/fleet", watchPage)
+	s.waitFor("this server, first", `document.querySelector("table.clients tr[data-client]")?.textContent.includes("this server")`)
+	s.clickNow(`table.clients tr[data-client]`)
+	s.waitFor("its roles", `!!document.querySelector("[data-local-roles] [data-local-role=sensor]") && !!document.querySelector("[data-local-roles] [data-local-role=edge]")`)
+	s.waitFor("what each needs", `[...document.querySelectorAll("[data-local-role=sensor] .requirements li")].some((li) => li.textContent.includes("CAP_NET_RAW"))`)
+	s.waitFor("its interfaces", `!!document.querySelector("[data-local-sensor]")`)
+	var either bool
+	s.eval(`!!document.querySelector("[data-client-forget], [data-client-reenroll]")`, &either)
+	if either {
+		t.Error("the server's own machine can be forgotten or re-enrolled")
+	}
+	s.noneBad()
+}
+
 // An edge: enrolled with its token shown once; its listeners written as
 // forms (a certificate is a file's content, held as a value, never markup)
 // and signed; the JSON view; invalid JSON refused before anything's signed.

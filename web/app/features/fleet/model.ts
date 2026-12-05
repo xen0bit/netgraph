@@ -9,6 +9,49 @@ export const roles: ReadonlyArray<readonly [string, string, string]> = [
 ];
 export const roleName = (r: string) => roles.find(([k]) => k === r)?.[1] ?? r;
 
+// The roles the server can run itself: connecting out through an edge means
+// nothing for the server, which is the other end.
+export const localRoles: ReadonlyArray<readonly [string, string, string]> = [
+  ["sensor", "Sensor", "Captures this server's own interfaces"],
+  ["agent", "Host agent", "Names the program behind each of this machine's connections"],
+  ["edge", "Edge (VPN server)", "Runs the VPN listeners you write under Fleet → Edges, here"],
+];
+
+export interface Requirement {
+  name: string;
+  ok: boolean;
+  optional?: boolean;
+  hint?: string;
+}
+export interface LocalRole {
+  role: string;
+  ready: boolean;
+  built: boolean;
+  allowed: boolean;
+  running: boolean;
+  disabled?: string;
+  requirements: Requirement[];
+  health?: RoleHealth;
+}
+export interface LocalInterface {
+  name: string;
+  up: boolean;
+  addrs: string[];
+  default?: boolean;
+}
+export interface LocalStatus {
+  name: string;
+  ceiling: string[];
+  roles: LocalRole[];
+  interfaces: LocalInterface[];
+  capturing: string[];
+  settings: { sensor: { interfaces: string[]; promisc?: boolean }; agent: { cmdlines?: boolean } };
+}
+export interface LocalAnswer {
+  available: boolean;
+  local?: LocalStatus;
+}
+
 export interface RoleHealth {
   version?: string;
   since?: string;
@@ -39,6 +82,7 @@ export interface Client {
   enroll_expires?: string;
   vpn?: ClientVPN;
   vpn_key?: string;
+  local?: boolean;
 }
 export interface Dist {
   enabled?: boolean;
@@ -63,12 +107,13 @@ export function clientState(c: Client, offer?: string, now = Date.now()): { text
     const exp = ms(c.enroll_expires);
     return exp && exp < now ? { text: "Link expired", tone: "warn" } : { text: "Waiting to be installed", tone: "info" };
   }
-  if (!c.last_seen) return { text: "Enrolled, not yet run", tone: "warn" };
+  if (!c.last_seen) return { text: c.local ? "Starting" : "Enrolled, not yet run", tone: "warn" };
   if (now - ms(c.last_seen) > 15 * 60_000) return { text: "Quiet", tone: "warn" };
   const l = looping(c, now);
   if (l.length) return { text: `Restarting: ${l.map(roleName).join(", ")}`, tone: "err" };
   const notAllowed = (c.roles ?? []).filter((r) => !(c.allowed ?? []).includes(r));
-  if (notAllowed.length) return { text: `Not allowed here: ${notAllowed.map(roleName).join(", ")}`, tone: "warn" };
+  if (notAllowed.length) return { text: `${c.local ? "Can't run" : "Not allowed here"}: ${notAllowed.map(roleName).join(", ")}`, tone: "warn" };
+  if (c.local && !(c.roles ?? []).length) return { text: "Runs no roles", tone: "neutral" };
   if (offer && Object.values(c.running ?? {}).some((v) => v !== offer)) return { text: `Upgrading to ${offer}`, tone: "info" };
   return { text: "Running", tone: "ok" };
 }

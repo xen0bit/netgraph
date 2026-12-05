@@ -85,6 +85,8 @@ type Config struct {
 	MaxBatch int64
 	// DNS is netgraph's own DNS server; nil when it isn't running.
 	DNS DNSServer
+	// Local runs roles on the server's own machine; nil when it runs none.
+	Local Local
 }
 
 // Server serves the API.
@@ -246,6 +248,7 @@ func New(cfg Config) *Server {
 	s.registerVPNRoutes()
 	s.registerEdgeRoutes()
 	s.registerClientRoutes()
+	s.registerLocalRoutes()
 	s.registerOnboardRoutes()
 	s.mux.Handle("POST /api/v1/ask", s.require(RoleViewer, s.ask))
 	s.mux.Handle("POST /api/v1/annotations", s.require(RoleOperator, s.createAnnotation))

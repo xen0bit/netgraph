@@ -14,6 +14,7 @@ import { Page } from "../../ui/Page";
 import { Said } from "../../ui/Said";
 import { useAction } from "../../ui/action";
 import { toast } from "../../ui/Toast";
+import { LocalRoles, LocalSensor } from "./Local";
 import { Onboarding, useClients } from "./Machines";
 import { type Client, clientState, type Dist, type Edge, type Listener, protocolOf, roleName, roles, suggestedEndpoint, takesMachine } from "./model";
 
@@ -271,7 +272,7 @@ export function MachinePage({ name }: { name: string }) {
               </dd>
             </div>
             <div>
-              <dt>Enrolled</dt>
+              <dt>{c.local ? "Made" : "Enrolled"}</dt>
               <dd>{c.enrolled ? stamp(ms(c.enrolled)) : "not yet"}</dd>
             </div>
             <div>
@@ -280,14 +281,26 @@ export function MachinePage({ name }: { name: string }) {
             </div>
           </dl>
         </Card>
-        <Card title="Roles">{admin ? <Roles c={c} reload={cs.reload} /> : <p>{(c.roles ?? []).map(roleName).join(", ") || "none"}</p>}</Card>
+        {c.local ? (
+          <Card title="Roles this server runs itself">
+            <LocalRoles c={c} reload={cs.reload} />
+          </Card>
+        ) : (
+          <Card title="Roles">{admin ? <Roles c={c} reload={cs.reload} /> : <p>{(c.roles ?? []).map(roleName).join(", ") || "none"}</p>}</Card>
+        )}
         <Card title="Running">
           <Health c={c} />
         </Card>
-        <Card title="VPN">
-          <VPN c={c} reload={cs.reload} />
-        </Card>
-        {admin && (
+        {c.local ? (
+          <Card title="Its sensor">
+            <LocalSensor />
+          </Card>
+        ) : (
+          <Card title="VPN">
+            <VPN c={c} reload={cs.reload} />
+          </Card>
+        )}
+        {admin && !c.local && (
           <Card title="Credential">
             {reissued ? (
               <Onboarding r={reissued} picked={c.roles ?? []} />
@@ -313,7 +326,7 @@ export function MachinePage({ name }: { name: string }) {
             )}
           </Card>
         )}
-        {admin && (
+        {admin && !c.local && (
           <Card title="Forget">
             <p class="muted">Revokes its credential: what it runs stops at once, and its sensor and agent leave their lists. What they recorded stays.</p>
             <Button
