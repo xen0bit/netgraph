@@ -11,6 +11,19 @@ EXPOSE 8443
 ENTRYPOINT ["/usr/bin/netgraph"]
 CMD ["serve", "-db", "/data/netgraph.db", "-listen", ":8443"]
 
+# The server with the tools its own roles exec: see deploy/Dockerfile.
+FROM debian:bookworm-slim AS full
+ARG TARGETPLATFORM
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends iproute2 iptables nftables procps ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY $TARGETPLATFORM/netgraph /usr/bin/netgraph
+WORKDIR /data
+VOLUME /data
+EXPOSE 8443
+ENTRYPOINT ["/usr/bin/netgraph"]
+CMD ["serve", "-db", "/data/netgraph.db", "-listen", ":8443"]
+
 FROM gcr.io/distroless/static-debian12 AS sensor
 ARG TARGETPLATFORM
 COPY $TARGETPLATFORM/netgraph-sensor /usr/bin/netgraph-sensor

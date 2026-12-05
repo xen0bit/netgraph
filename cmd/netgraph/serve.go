@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
@@ -54,7 +55,7 @@ func runServe(args []string) error {
 	key := fs.String("tls-key", etcCredential("tls.key"), "TLS key (PEM); under the systemd unit, /etc/netgraph/tls.key")
 	wifiKeyFile := fs.String("wifi-key-file", envOr("NETGRAPH_WIFI_KEY_FILE", etcCredential("wifi.keys")), "WPA/WPA2 passphrases, PMKs and WEP keys served to sensors for Wi-Fi decryption; $NETGRAPH_WIFI_KEY_FILE; under the systemd unit, /etc/netgraph/wifi.keys")
 	distDir := fs.String("dist-dir", envOr("NETGRAPH_DIST_DIR", ""), "signed releases netgraph-client runs from (netgraph dist fetch fills it); $NETGRAPH_DIST_DIR; without it, clients enroll but get nothing to run")
-	edgeKeyFile := fs.String("edge-key-file", envOr("NETGRAPH_EDGE_KEY_FILE", etcCredential("edge.key")), "the controller's key for signing edge configuration (netgraph edge keygen); $NETGRAPH_EDGE_KEY_FILE; without it, edges can't be enrolled or configured")
+	edgeKeyFile := fs.String("edge-key-file", envOr("NETGRAPH_EDGE_KEY_FILE", etcCredential("edge.key")), "the controller's key for signing edge configuration (netgraph edge keygen); $NETGRAPH_EDGE_KEY_FILE; without it, the server makes one beside the database, unless it runs under -no-auth")
 	alertURL := fs.String("alert-webhook", envOr("NETGRAPH_ALERT_WEBHOOK", ""), "POST a JSON alert here when a new device joins the network; $NETGRAPH_ALERT_WEBHOOK")
 	alertLearn := fs.String("alert-learn", "24h", "after the first sensor connects, learn the network this long before alerting on new devices")
 	notifyFile := fs.String("notify-file", "", "file of notification channels, one URL a line: ntfy://, gotify://, telegram://, smtp://, https://; or $NETGRAPH_NOTIFY")
@@ -154,6 +155,12 @@ func runServe(args []string) error {
 		}
 		if edgeKey, err = edgeconf.ParsePrivateKey(string(b)); err != nil {
 			return fmt.Errorf("edge key %s: %w", *edgeKeyFile, err)
+		}
+	} else if ingestTok != "" {
+		// Without a key file, the server keeps its own beside the database,
+		// made the first time: edges, and its own edge role, need no setup.
+		if edgeKey, err = ownEdgeKey(filepath.Join(filepath.Dir(*db), "edge.key"), log); err != nil {
+			return err
 		}
 	}
 	rawD, err := model.ParseDuration(*raw)
@@ -350,7 +357,7 @@ func runServe(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	loop, localRT, err := startLocal(ctx, st, *localRoles, *localName, *db, *noAuth, log)
+	loop, localRT, err := startLocal(ctx, st, *localRoles, *localName, *db, *noAuth, edgeKey, log)
 	if err != nil {
 		return err
 	}

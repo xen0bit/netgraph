@@ -44,13 +44,17 @@ running listener files uses the **ingest token**, as a sensor does.
 
 ### Controlled by the server
 
-Once, on the server: make the controller's signing key, and start the server
-with it.
+The server signs with its controller key. Without `-edge-key-file` it makes
+its own on first start, `edge.key` beside the database (never under `-no-auth`).
+To keep the key elsewhere, make it and point the server at it:
 
 ```sh
 netgraph edge keygen -out /etc/netgraph/edge.key      # prints the public key
 netgraph serve … -edge-key-file /etc/netgraph/edge.key
 ```
+
+The server can also be its own edge, with no `netgraph-edge` at all: see
+[The server's own roles](local.md#the-edge-vpn-server).
 
 For each edge, an admin issues an enrollment token, good for a day, and writes its listeners:
 

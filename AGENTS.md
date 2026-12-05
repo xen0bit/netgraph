@@ -115,7 +115,8 @@ that are easy to break.
   address), dry-runs unless `-apply`, and removes its table on exit. An export
   is built from what's parsed or reduced to a safe alphabet, so a hostname can't add a rule, and
   anything it can't express is commented out and warned about: a dropped deny is a hole.
-  The second is `netgraph-edge`, whose listeners with `"setup_nat"` address their TUN, enable
+  The second is the edge, `netgraph-edge` or the server's own edge role (`internal/local`, the same
+  code), whose listeners with `"setup_nat"` address their TUN, enable
   forwarding and NAT the tunnel subnet out of the named WAN, with iptables rules tagged with the
   listener's name and removed when it stops (`vpn/internal/hostnet`, through the supervisor); and
   whose listeners with an `access` policy are enforced in one nftables table it owns, `inet
@@ -164,8 +165,11 @@ server. `vpn/AGENTS.md` holds the protocol rules (both roles, interop against a
 real peer, parsers return subslices, a peer's address moves only on an
 authenticated packet) and applies inside `vpn/`. It imports only the standard
 library and `golang.org/x/{crypto,net,sys}` (`vpn/deps_test.go`). Outside
-`vpn/`, only `internal/edge` and `cmd/netgraph-edge` import it, and the edge
-never links `vpn/toy` (`cmd/netgraph-edge/deps_test.go`).
+`vpn/`, it's reached through `internal/edge` (its production protocols through
+`internal/edge/protocols`), by `cmd/netgraph-edge` and by the server, whose own
+edge role (`internal/local`) runs the same code. Neither links `vpn/toy`
+(`cmd/netgraph-edge/deps_test.go`, `cmd/netgraph/deps_test.go`). The sensor and
+the client never link `vpn/`.
 
 **`netgraph-edge` attributes by evidence, as the store does.** A server
 reports a session (`client.SessionReporter`) only once its handshake has proved
@@ -177,7 +181,9 @@ captured but not attributed, and the edge says so once.
 
 **An edge with a controller runs only what its controller signed for it**
 (`internal/edgeconf`, `internal/edge/controller.go`). The server signs each
-version with its Ed25519 key (`serve -edge-key-file`); the edge verifies it
+version with its Ed25519 key (`serve -edge-key-file`, or `edge.key` it makes
+beside the database, never under `-no-auth`); the server's own edge checks it
+the same way; the edge verifies it
 against the controller key it was given (`-controller-key`), for its own name,
 newer than what it runs, before it parses or writes anything. A bundle names
 listeners and nothing else: no commands, and no paths. The one other thing the

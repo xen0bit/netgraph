@@ -12,6 +12,7 @@ package local
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -52,6 +53,9 @@ type Config struct {
 	// configuration. Beside the database.
 	StateDir string
 	Logger   *slog.Logger
+	// EdgeKey is the controller's public key, which the server's own edge
+	// checks each version it's signed against; nil runs no edge.
+	EdgeKey ed25519.PublicKey
 	// Probe checks the machine; RunProbe by default.
 	Probe func(noAuth bool) Probe
 	// Poll is how often roles and settings are checked without a nudge.

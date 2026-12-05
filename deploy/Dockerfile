@@ -2,6 +2,7 @@
 #
 #   docker build -f deploy/Dockerfile --target sensor -t netgraph-sensor .
 #   docker build -f deploy/Dockerfile --target server -t netgraph .
+#   docker build -f deploy/Dockerfile --target full -t netgraph-full .
 #   docker build -f deploy/Dockerfile --target agent -t netgraph-agent .
 #   docker build -f deploy/Dockerfile --target edge -t netgraph-edge .
 #   docker build -f deploy/Dockerfile --target client -t netgraph-client .
@@ -52,6 +53,21 @@ FROM gcr.io/distroless/static-debian12:nonroot AS server
 COPY --from=build /out/netgraph /usr/bin/netgraph
 # Owned by nonroot, so a fresh named volume mounted here is writable.
 COPY --from=build --chown=65532:65532 /out/data /data
+VOLUME /data
+EXPOSE 8443
+ENTRYPOINT ["/usr/bin/netgraph"]
+CMD ["serve", "-db", "/data/netgraph.db", "-listen", ":8443"]
+
+# The server with what the roles it runs itself exec (ip, iptables, nft,
+# sysctl), for running it as a sensor, agent or edge from the web UI
+# (docs/local.md). It runs as root so the capabilities it's given (cap_add)
+# apply; give it only those: cap_drop: [ALL], and deploy/compose/full.yml.
+FROM debian:bookworm-slim AS full
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends iproute2 iptables nftables procps ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/netgraph /usr/bin/netgraph
+COPY --from=build /out/data /data
 VOLUME /data
 EXPOSE 8443
 ENTRYPOINT ["/usr/bin/netgraph"]

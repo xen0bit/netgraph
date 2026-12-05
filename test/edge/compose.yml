@@ -98,12 +98,46 @@ services:
       server: { condition: service_started }
       pki: { condition: service_completed_successfully }
 
+  # A second server that is its own edge: no netgraph-edge, no client. The
+  # test turns its edge role on from the API, as a person does from Fleet,
+  # and writes it a WireGuard listener (selfedge_test.go).
+  self:
+    build: { context: ../.., dockerfile: deploy/Dockerfile, target: full }
+    image: netgraph-full:edgelab
+    command: ["serve", "-db", "/data/netgraph.db", "-listen", ":8443", "-local-name", "self"]
+    environment:
+      NETGRAPH_TOKEN: self-ingest-token
+      NETGRAPH_READ_TOKEN: self-read-token
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    networks:
+      public: { ipv4_address: 198.18.1.11 }
+      inside: { ipv4_address: 10.78.0.21 }
+      mgmt: {}
+    ports: ["127.0.0.1:18445:8443"]
+
+  self-wg:
+    image: interop-wireguard
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    environment:
+      IPERF_PORT: "5209"
+    volumes:
+      - ./scripts/client.sh:/client.sh:ro
+    command: ["/bin/sh", "/client.sh"]
+    networks:
+      public: { ipv4_address: 198.18.1.61 }
+    depends_on: [self, web]
+
   web:
     build: { context: ../../vpn/tests/interop/wireguard }
     image: interop-wireguard
     # One iperf3 server per client: a server runs one test at a time.
     entrypoint: ["/bin/sh", "-c"]
-    command: ["for p in 5201 5202 5203 5204 5205 5206 5207 5208; do iperf3 -s -p $$p & done; wait"]
+    command: ["for p in 5201 5202 5203 5204 5205 5206 5207 5208 5209; do iperf3 -s -p $$p & done; wait"]
     networks:
       inside: { ipv4_address: 10.78.0.30 }
 

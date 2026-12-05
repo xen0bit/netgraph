@@ -357,6 +357,14 @@ dockers_v2:
     tags: ["{{ .Version }}", "{{ if not .Prerelease }}latest{{ end }}"]
     platforms: [linux/amd64, linux/arm64]
     flags: ["--target=server"]
+  # The server with ip, iptables and nft, for the roles it runs itself.
+  - id: netgraph-full
+    ids: [netgraph]
+    dockerfile: deploy/goreleaser.Dockerfile
+    images: ["ghcr.io/xen0bit/netgraph-full"]
+    tags: ["{{ .Version }}", "{{ if not .Prerelease }}latest{{ end }}"]
+    platforms: [linux/amd64, linux/arm64]
+    flags: ["--target=full"]
   - id: netgraph-sensor
     ids: [netgraph-sensor]
     dockerfile: deploy/goreleaser.Dockerfile

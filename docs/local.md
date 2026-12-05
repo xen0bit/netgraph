@@ -18,16 +18,17 @@ usual unprivileged container shows every role unavailable, with what to add.
 | Host agent | `CAP_SYS_PTRACE`, `CAP_DAC_READ_SEARCH`, the host's PID namespace | `CAP_BPF`, `CAP_PERFMON` |
 | Edge (VPN server) | `CAP_NET_ADMIN`, `CAP_NET_RAW`, `/dev/net/tun`, an ingest token | `nft` (access policies), `iptables` (`setup_nat`) |
 
-**Docker:** `cap_add` gives a non-root user no effective capabilities. To give
-the server any, run it as root with everything else dropped, as the sensor's
-image does:
+**Docker:** use `ghcr.io/xen0bit/netgraph-full`, the server with the `ip`,
+`iptables` and `nft` its edge runs (`deploy/compose/full.yml`). `cap_add` gives
+a non-root user no effective capabilities, so that image runs as root. Drop
+everything but what the roles you use need:
 
 ```yaml
   netgraph:
-    image: ghcr.io/xen0bit/netgraph:latest
-    user: "0:0"
+    image: ghcr.io/xen0bit/netgraph-full:latest
     cap_drop: [ALL]
-    cap_add: [NET_RAW]   # the sensor; add NET_ADMIN and devices: [/dev/net/tun] for an edge
+    cap_add: [NET_RAW, NET_ADMIN]       # sensor; edge
+    devices: ["/dev/net/tun:/dev/net/tun"] # edge
 ```
 
 **systemd:** `AmbientCapabilities=CAP_NET_RAW` (and the others) in a drop-in
@@ -57,6 +58,33 @@ It captures the interfaces chosen on the machine's page, or by default the
 interface holding the default route. It uses the sensor defaults (reverse DNS
 on, 30-second active timeout), and the settings under Fleet → Sensors apply to
 it as to any sensor. Changing its interfaces restarts it.
+
+## The edge (VPN server)
+
+Turn on the edge role, then write its listeners under Fleet → Edges. It runs
+any protocol `netgraph-edge` does, all sixteen and their post-quantum variants
+(`internal/edge/protocols`, which a test keeps complete): WireGuard, AmneziaWG,
+IKEv2, Cisco IPsec, L2TP, L2TPv3, OpenVPN, AnyConnect, GlobalProtect, Fortinet,
+Pulse, SSTP, SoftEther, MASQUE, Nebula and SSH. The
+server's own machine is listed there under its name, as an enrolled machine's
+edge is. Users, groups, managed clients, peers, kicks and access policies all
+work as they do for a remote edge. Each version is signed with the server's
+edge key, checked by its own edge before it runs, and confirmed within a minute,
+or put back.
+
+- **The edge key.** Without `-edge-key-file`, the server makes one on first
+  start, `edge.key` (mode 0600) beside the database. That key also signs for
+  remote edges, which no longer need a key set up by hand. A server under
+  `-no-auth` makes none and runs no edge: an edge's configuration holds secrets.
+- **Where it keeps state.** What the edge applied, and its credential for this
+  run, live in `local/edge/` beside the database. Started again, the server runs
+  what it ran until its controller signs something newer.
+- **What it changes on the machine.** The same as `netgraph-edge`: TUNs, and
+  for a listener with `setup_nat`, forwarding and tagged iptables rules
+  NATting its subnet out of the WAN you name. A listener with an access policy
+  gets its rules in the one nftables table the edge owns, `inet netgraph_edge`.
+  Without `iptables` or `nft` the edge still runs, and refuses only the
+  listeners that need them, saying why.
 
 Sidecars, enrolled machines and their tokens keep working as before. Running a
 role on the server doesn't change how anything else reports.

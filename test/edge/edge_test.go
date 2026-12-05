@@ -93,7 +93,7 @@ func TestEdgeLab(t *testing.T) {
 	compose(t, "build")
 	t.Cleanup(func() {
 		if t.Failed() {
-			for _, svc := range []string{"edge", "managed", "wg-client", "ikev2-client", "anyconnect-client", "gp-client", "fortinet-client", "openvpn-client", "sstp-client", "pulse-client", "server"} {
+			for _, svc := range []string{"edge", "managed", "wg-client", "ikev2-client", "anyconnect-client", "gp-client", "fortinet-client", "openvpn-client", "sstp-client", "pulse-client", "server", "self", "self-wg"} {
 				out, _ := composeErr("logs", "--tail", "40", svc)
 				t.Logf("--- %s\n%s", svc, out)
 			}
@@ -105,6 +105,7 @@ func TestEdgeLab(t *testing.T) {
 	compose(t, "up", "-d")
 	enrollAndConfigure(t)
 	confirmedClean(t)
+	serverRunsItsOwnEdge(t)
 	// EDGELAB_MANAGED_ONLY=1 runs only the netgraph-clients, for working on them.
 	if os.Getenv("EDGELAB_MANAGED_ONLY") != "" {
 		managedClients(t)
