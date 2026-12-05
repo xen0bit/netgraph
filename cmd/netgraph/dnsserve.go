@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
-	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -40,20 +39,7 @@ type dnsFlags struct {
 	listen, allow, upstreamFile, blockMode string
 }
 
-func newDNSControl(f dnsFlags, st *store.Store, sink sources.Sink, local []netip.Prefix, log *slog.Logger) (*dnsControl, error) {
-	var ups []dnsserver.Upstream
-	var err error
-	switch {
-	case f.upstreamFile != "":
-		ups, err = dnsserver.ReadUpstreams(f.upstreamFile)
-	case os.Getenv("NETGRAPH_DNS_UPSTREAM") != "":
-		ups, err = dnsserver.ParseUpstreams(os.Getenv("NETGRAPH_DNS_UPSTREAM"))
-	default:
-		return nil, fmt.Errorf("-dns-listen needs upstream resolvers: -dns-upstream-file or $NETGRAPH_DNS_UPSTREAM")
-	}
-	if err != nil {
-		return nil, fmt.Errorf("dns upstreams: %w", err)
-	}
+func newDNSControlWith(f dnsFlags, ups []dnsserver.Upstream, st *store.Store, sink sources.Sink, local []netip.Prefix, log *slog.Logger) (*dnsControl, error) {
 	allow, err := parsePrefixes("-dns-allow", f.allow)
 	if err != nil {
 		return nil, err

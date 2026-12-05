@@ -85,6 +85,8 @@ type Config struct {
 	MaxBatch int64
 	// DNS is netgraph's own DNS server; nil when it isn't running.
 	DNS DNSServer
+	// DNSConfig sets the DNS server from the web UI; nil when it can't be.
+	DNSConfig DNSConfig
 	// Local runs roles on the server's own machine; nil when it runs none.
 	Local Local
 }

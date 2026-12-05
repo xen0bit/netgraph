@@ -19,6 +19,24 @@ firewall table), so it is bounded the same way:
 
 ## Starting it
 
+**From the web UI:** Rules → DNS → DNS server. Tick "Run netgraph's DNS
+server", choose where it listens (`:53` by default) and who it answers (the
+private ranges if you leave that empty), choose how a blocked name is answered,
+and pick an upstream: Cloudflare, Quad9 or Google, all over TLS, or your own.
+Only an admin can change it. Saving checks the address can be bound before
+anything is stored. Port 53 needs `CAP_NET_BIND_SERVICE` unless the system
+allows unprivileged low ports, as Docker containers usually do. A change takes
+effect at once: the server stops and starts again on the new settings.
+
+A custom upstream is stored in the database (`server_settings`) and never
+returned. The page shows it by scheme and host only, as the status always has.
+Leaving the field empty when you save keeps the stored one. Upstreams from
+`-dns-upstream-file` or `$NETGRAPH_DNS_UPSTREAM` win over what the page picks.
+`-dns-listen` wins over all of it: with it set, the flags configure the server
+as before, and the page only shows them.
+
+**From the command line:**
+
 ```sh
 cat > /etc/netgraph/dns-upstreams <<'EOF'
 # One a line. Encrypted upstreams keep your ISP out of your lookups.

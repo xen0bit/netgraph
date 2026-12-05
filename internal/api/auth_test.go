@@ -128,7 +128,7 @@ func TestEveryChangeNeedsOperator(t *testing.T) {
 		{"POST", "/api/v1/annotations"}, {"DELETE", "/api/v1/annotations/1"},
 		{"POST", "/api/v1/bookmarks"}, {"DELETE", "/api/v1/bookmarks/1"},
 		{"POST", "/api/v1/incidents"}, {"PATCH", "/api/v1/incidents/1"}, {"DELETE", "/api/v1/incidents/1"}, {"POST", "/api/v1/incidents/1/pin"},
-		{"POST", "/api/v1/notify/test"}, {"PUT", "/api/v1/local/settings"},
+		{"POST", "/api/v1/notify/test"}, {"PUT", "/api/v1/local/settings"}, {"PUT", "/api/v1/dns/server/settings"},
 	} {
 		if resp, body := do(t, srv, call{method: c.method, path: c.path, body: `{}`, token: "r"}); resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s %s as a viewer: %d %s", c.method, c.path, resp.StatusCode, body)
