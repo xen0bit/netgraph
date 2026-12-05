@@ -11,6 +11,9 @@ server, it asks what to run there and runs it:
 | `edge` | `netgraph-edge`: the VPN listeners signed under Fleet → Edges | Linux |
 | `vpn` | `veepin`: connects the machine through an edge's WireGuard listener | Linux, macOS |
 
+The server itself can take the sensor, agent and edge roles too, without a
+client: see [The server's own roles](local.md).
+
 When the server is upgraded, its clients follow: they run the release the
 server offers, and a new release that doesn't stay up is put back by itself.
 The standalone binaries, with the shared ingest and agent tokens, keep working:

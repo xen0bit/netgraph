@@ -41,6 +41,14 @@ that are easy to break.
   namespace, read no payload past a UDP or ICMP header, and are rebuilt with `make bpf` and
   checked in: the agent builds without clang. A process named by an event is read from `/proc`
   only if its start time matches the kernel's.
+- **The server runs a role itself only when a person turns it on** (`internal/local`,
+  `docs/local.md`). Its own machine is a client row marked `local`, with a credential minted
+  each run and kept as a hash. Its roles run the roles' own code in-process and reach the
+  server only over HTTP, through an in-memory listener, with that credential, so ingest,
+  attribution and an edge's signing take the one path a remote role takes. Every role is off by
+  default, only an admin turns one on, `-local-roles` bounds them, and one whose requirements
+  the probe can't find can't be turned on: the probe's hints are fixed text. The row can't be
+  enrolled or forgotten, and never takes a name a machine was enrolled under.
 - **The sensor persists nothing.** It writes no file: no database, spool,
   cache or keyring on disk. Its only inputs from disk are the token and CA
   files it is pointed at. (The kernel's connection table comes over netlink.)

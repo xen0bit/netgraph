@@ -94,6 +94,12 @@ export function Machines() {
                   <tr key={m.name} data-client={m.name} class="openable" tabIndex={0} onClick={() => go(["fleet", "machines", m.name])} onKeyDown={(e) => e.key === "Enter" && go(["fleet", "machines", m.name])}>
                     <td>
                       <b>{m.name}</b>
+                      {m.local && (
+                        <>
+                          {" "}
+                          <Badge tone="accent">this server</Badge>
+                        </>
+                      )}
                       {m.os && (
                         <div class="sub">
                           {[m.os, m.arch].filter(Boolean).join("/")}

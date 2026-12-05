@@ -114,6 +114,9 @@
   .role-choice { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
   .role-choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
   .role-choice input { margin-top: 3px; }
+  .local-role { display: flex; flex-direction: column; gap: var(--sp-1); }
+  .local-role .requirements { list-style: none; margin: 0 0 0 var(--sp-5); padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-sm, 0.9em); }
+  .local-role .requirements .sub, .local-role .role-choice .sub { color: var(--muted); }
   .onboard { display: flex; gap: var(--sp-4); align-items: flex-start; flex-wrap: wrap; }
   .onboard > .grow { flex: 1 1 360px; }
   .qr-box svg { width: 200px; height: 200px; display: block; border-radius: var(--radius); }

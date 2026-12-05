@@ -60,6 +60,7 @@ var tableErasure = map[string]string{
 	"edge_kicks":        "configuration: forget and purge leave it. Requests to end an open session, for minutes until the edge answers or they expire; no identity beyond the session's row id",
 	"nebula_ca":         "configuration: forget and purge leave it. The server's Nebula CA, which signs managed clients' Nebula certificates; never archived",
 	"vpn_revoked":       "configuration: forget and purge leave it. Serials of managed clients' certificates taken back before they ran out, with the client's name, until they would have; never archived",
+	"server_settings":   "configuration: forget and purge leave it. What the server itself runs: its sensor's interfaces, its DNS server; never archived, and a custom DNS upstream is never returned",
 	"client_vpn_creds":  "configuration: forget and purge leave it; forgetting the client deletes its row. A machine's VPN credential: a verifier, or a random secret made for it",
 }
 

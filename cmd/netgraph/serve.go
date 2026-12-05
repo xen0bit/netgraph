@@ -96,6 +96,8 @@ func runServe(args []string) error {
 	fs.StringVar(&dnsf.allow, "dns-allow", "", "comma-separated addresses or CIDRs the DNS server answers (default the private ranges, loopback and link-local: never the internet)")
 	fs.StringVar(&dnsf.upstreamFile, "dns-upstream-file", "", "file of upstream resolvers for -dns-listen, one a line: udp://1.1.1.1, tls://9.9.9.9#dns.quad9.net, https://dns.example/dns-query; or $NETGRAPH_DNS_UPSTREAM")
 	fs.StringVar(&dnsf.blockMode, "dns-block-mode", "null", "how -dns-listen answers a blocked name: null (0.0.0.0 and ::), nxdomain or refused")
+	localRoles := fs.String("local-roles", envOr("NETGRAPH_LOCAL_ROLES", "all"), "roles the server may run itself, on its own machine, when a person turns them on in the web UI: a comma-separated list of sensor, agent and edge, all, or none; $NETGRAPH_LOCAL_ROLES")
+	localName := fs.String("local-name", envOr("NETGRAPH_LOCAL_NAME", ""), "the server's own machine's name, for the roles it runs itself (default the hostname); $NETGRAPH_LOCAL_NAME")
 	logLevel := fs.String("log-level", "info", "debug, info, warn or error")
 	logFormat := fs.String("log-format", "text", "text or json")
 	if err := fs.Parse(args); err != nil {
@@ -346,6 +348,16 @@ func runServe(args []string) error {
 		}
 		cfg.DNS = dnsCtl
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	loop, localRT, err := startLocal(ctx, st, *localRoles, *localName, *db, *noAuth, log)
+	if err != nil {
+		return err
+	}
+	if localRT != nil {
+		cfg.Local = localRT
+	}
+	localDone := make(chan struct{})
 	apiSrv := api.New(cfg)
 	srv := &http.Server{
 		Addr:              *listen,
@@ -358,8 +370,13 @@ func runServe(args []string) error {
 		MaxHeaderBytes: 1 << 20,
 		ErrorLog:       nil,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	if localRT != nil {
+		// The roles the server runs itself reach it here, in memory.
+		go func() { _ = srv.Serve(loop) }()
+		go func() { defer close(localDone); localRT.Run(ctx) }()
+	} else {
+		close(localDone)
+	}
 	go reloadTokens(ctx, apiSrv, *tokenFile, *readTokenFile, *operatorTokenFile, *adminTokenFile, *agentTokenFile, *noAuth, log)
 	go st.RunRetention(ctx, time.Hour)
 	go runBlocklistRefresh(ctx, st, log)
@@ -505,6 +522,12 @@ func runServe(args []string) error {
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
+	// The server's own roles stop first, while they can still send what
+	// they hold.
+	select {
+	case <-localDone:
+	case <-time.After(15 * time.Second):
+	}
 	// SSE responses never become idle, so close them explicitly before
 	// waiting for the HTTP server.
 	apiSrv.Shutdown()

@@ -773,6 +773,10 @@ cover the shapes:
 The sensor needs only `cap_add: [NET_RAW]`; the examples drop everything
 else and run read-only.
 
+The server can also capture, name programs and run VPN listeners itself,
+turned on from Fleet → Machines → this server, once its container is given the
+capabilities: see [The server's own roles](local.md).
+
 ### What a sidecar sees
 
 A sidecar beside a server with published ports (a reverse proxy, say)
