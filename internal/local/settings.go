@@ -93,4 +93,6 @@ func splitList(v string) []string {
 	return out
 }
 
+var errNoEdgeKey = errors.New("the server has no edge key: set -edge-key-file, or give it an ingest token so it makes one")
+
 var errNoInterface = errors.New("no interface to capture: choose one under Fleet → this server")

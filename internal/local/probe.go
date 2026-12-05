@@ -52,8 +52,8 @@ const (
 	hintNetRaw     = "Add CAP_NET_RAW: in Docker, cap_add: [NET_RAW]; under systemd, AmbientCapabilities=CAP_NET_RAW." + hintRoot
 	hintNetAdmin   = "Add CAP_NET_ADMIN: in Docker, cap_add: [NET_ADMIN]; under systemd, AmbientCapabilities=CAP_NET_ADMIN." + hintRoot
 	hintTun        = "Give the server /dev/net/tun: in Docker, devices: [/dev/net/tun]; under systemd, DeviceAllow=/dev/net/tun rw and PrivateDevices=no."
-	hintNft        = "Install nft (the nftables package) for listeners with an access policy. The server's distroless image has none: use the server-roles image."
-	hintIptables   = "Install iptables for listeners with setup_nat. The server's distroless image has none: use the server-roles image."
+	hintNft        = "Install nft (the nftables package) for listeners with an access policy. The server's distroless image has none: use ghcr.io/xen0bit/netgraph-full."
+	hintIptables   = "Install iptables for listeners with setup_nat. The server's distroless image has none: use ghcr.io/xen0bit/netgraph-full."
 	hintPtrace     = "Add CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH to read other programs' sockets: in Docker, cap_add: [SYS_PTRACE, DAC_READ_SEARCH]." + hintRoot
 	hintBPF        = "Optional: CAP_BPF and CAP_PERFMON let the agent see short-lived connections as they happen (cap_add: [BPF, PERFMON])."
 	hintPidHost    = "The server sees only its own processes: run it in the host's PID namespace (in Docker, pid: host)."

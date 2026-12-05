@@ -302,11 +302,12 @@ ipk:
 	@echo "$(IPK_FILE):"
 	@tar -tzf $(IPK_FILE)
 
-## docker: build the sensor, server, agent and client images locally
+## docker: build the sensor, server (and its full variant), agent and client images locally
 .PHONY: docker
 docker:
 	docker build -f deploy/Dockerfile --target sensor -t netgraph-sensor:dev .
 	docker build -f deploy/Dockerfile --target server -t netgraph:dev .
+	docker build -f deploy/Dockerfile --target full -t netgraph-full:dev .
 	docker build -f deploy/Dockerfile --target agent -t netgraph-agent:dev .
 	docker build -f deploy/Dockerfile --target client -t netgraph-client:dev .
 

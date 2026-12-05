@@ -1,0 +1,29 @@
+# The netgraph server, able to run roles itself: capture its own interfaces,
+# name the programs behind its connections, and run VPN listeners. Each is off
+# until you turn it on under Fleet -> Machines -> this server (docs/local.md).
+#
+#   NETGRAPH_TOKEN=... NETGRAPH_READ_TOKEN=... docker compose -f full.yml up -d
+#
+# Docker's cap_add gives a non-root user nothing, so it runs as root with
+# every capability dropped but these: remove what you won't use.
+services:
+  netgraph:
+    image: ${NETGRAPH_IMAGE:-ghcr.io/xen0bit/netgraph-full:latest}
+    environment:
+      NETGRAPH_TOKEN: ${NETGRAPH_TOKEN:?set NETGRAPH_TOKEN}
+      NETGRAPH_READ_TOKEN: ${NETGRAPH_READ_TOKEN:-}
+    volumes: [netgraph-data:/data]
+    # The host's network, to capture it and to serve VPN listeners on it.
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add:
+      - NET_RAW         # sensor; edge
+      - NET_ADMIN       # edge: TUNs, routes, NAT, access policies
+      - SYS_PTRACE      # host agent
+      - DAC_READ_SEARCH # host agent
+    devices: ["/dev/net/tun:/dev/net/tun"] # edge
+    pid: host                              # host agent
+    restart: unless-stopped
+
+volumes:
+  netgraph-data:
