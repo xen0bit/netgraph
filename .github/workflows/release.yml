@@ -23,7 +23,10 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          # A patch release, not "1.27": that resolves against setup-go's
+          # manifest, which lags go.dev, and a release ships the standard
+          # library it was built with. Bump this when a stdlib advisory lands.
+          go-version: "1.27.4"
           cache: true
       # The web UI is built with bun (web/package.json, web/bun.lock).
       - uses: oven-sh/setup-bun@v2
