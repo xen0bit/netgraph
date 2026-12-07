@@ -6,6 +6,14 @@
 > are `github.com/xen0bit/netgraph/vpn/...`, and netgraph's root `AGENTS.md`
 > applies too. Where they disagree on process (checks, CI, releases), the root
 > file wins; on protocol work, this one does.
+>
+> **Backporting to veepin.** veepin's repository is synced with `vpn/` as of
+> netgraph `5510e84`: every code commit up to it is in veepin, with a
+> `Backported-from: xen0bit/netgraph@<sha>` trailer. To bring veepin up to
+> date, replay each later commit's `git format-patch --relative=vpn -- vpn`,
+> excluding `AGENTS.md`, `README.md` and `doc/benchmarks.md` (port those by
+> hand), with imports rewritten to `github.com/xen0bit/veepin/...`, and add
+> any new `Fuzz*` target to veepin's `ci.yml` list. Then move this line.
 
 A from-scratch userspace VPN in pure Go. Sixteen production protocols, **client
 and server for every one**, each verified in Docker against a real third-party
