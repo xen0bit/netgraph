@@ -82,6 +82,9 @@ type Hello struct {
 	Config *SensorConfig `json:"config,omitempty"`
 	// Role is what's reporting, if not a sensor: "edge" for netgraph-edge.
 	Role string `json:"role,omitempty"`
+	// Site is the site its owner suggested with -site. The server decides: a
+	// person's assignment beats it, and it never creates a site.
+	Site string `json:"site,omitempty"`
 }
 
 // RoleEdge is Hello.Role for netgraph-edge.

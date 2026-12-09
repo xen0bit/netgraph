@@ -2304,7 +2304,9 @@ func (s *Store) WiFiGroupKeysSince(ctx context.Context, since int64) ([]wire.WiF
 }
 
 func (s *Store) Sensors(ctx context.Context) ([]model.Sensor, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT name, version, first_seen, last_seen, hello, stats, stats_prev FROM sensors WHERE forgotten = 0 ORDER BY name`)
+	rows, err := s.r.QueryContext(ctx, `SELECT sn.name, sn.version, sn.first_seen, sn.last_seen, sn.hello, sn.stats, sn.stats_prev,
+		sn.site_id, COALESCE(st.name, ''), sn.site_hint
+		FROM sensors sn LEFT JOIN sites st ON st.id = sn.site_id WHERE sn.forgotten = 0 ORDER BY sn.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -2319,8 +2321,12 @@ func (s *Store) Sensors(ctx context.Context) ([]model.Sensor, error) {
 		var sn model.Sensor
 		var hello, stats string
 		var ex extra
-		if err := rows.Scan(&sn.Name, &sn.Version, &sn.FirstSeen, &sn.LastSeen, &hello, &stats, &ex.prev); err != nil {
+		if err := rows.Scan(&sn.Name, &sn.Version, &sn.FirstSeen, &sn.LastSeen, &hello, &stats, &ex.prev,
+			&sn.SiteID, &sn.Site, &sn.SiteHint); err != nil {
 			return nil, err
+		}
+		if sn.SiteHint == sn.Site {
+			sn.SiteHint = ""
 		}
 		_ = json.Unmarshal([]byte(hello), &ex.hello)
 		for _, i := range ex.hello.Interfaces {

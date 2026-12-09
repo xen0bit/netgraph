@@ -42,6 +42,8 @@ type Client struct {
 	Health         map[string]RoleHealth `json:"health"`
 	// Local marks the server's own machine, whose roles run in-process.
 	Local bool `json:"local,omitempty"`
+	// Site is where a person placed it, and so its roles; empty is the default.
+	Site string `json:"site,omitempty"`
 }
 
 // RoleHealth is how one of a client's roles is doing, as it last said.
@@ -237,7 +239,9 @@ func (s *Store) DeleteClient(ctx context.Context, name string) error {
 // Clients lists the enrolled and enrolling clients.
 func (s *Store) Clients(ctx context.Context) ([]Client, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT name, created, roles, enroll_hash IS NOT NULL, enroll_expires, enrolled, last_seen,
-		version, os, arch, allowed, running, vpn_key, vpn, health, local FROM clients ORDER BY local DESC, name`)
+		version, os, arch, allowed, running, vpn_key, vpn, health, local,
+		COALESCE((SELECT st.name FROM site_assignments a JOIN sites st ON st.id = a.site_id WHERE a.kind = 'client' AND a.name = clients.name), '')
+		FROM clients ORDER BY local DESC, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +253,7 @@ func (s *Store) Clients(ctx context.Context) ([]Client, error) {
 		var expires, enrolled, seen sql.NullInt64
 		var roles, allowed, running, vpn, health string
 		if err := rows.Scan(&c.Name, &created, &roles, &c.AwaitingEnroll, &expires, &enrolled, &seen,
-			&c.Version, &c.OS, &c.Arch, &allowed, &running, &c.VPNKey, &vpn, &health, &c.Local); err != nil {
+			&c.Version, &c.OS, &c.Arch, &allowed, &running, &c.VPNKey, &vpn, &health, &c.Local, &c.Site); err != nil {
 			return nil, err
 		}
 		c.Created = time.UnixMilli(created).UTC()

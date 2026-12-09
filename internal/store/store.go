@@ -138,6 +138,10 @@ type Store struct {
 	// run of the checks.
 	anomFlight map[string]*anomalyRun
 	anomRuns   atomic.Int64 // how many times the checks ran; for tests
+
+	// sitesGen is bumped whenever a site or an assignment changes, so what
+	// caches who is where knows to look again.
+	sitesGen atomic.Uint64
 }
 
 // dsn opens path in WAL mode; queryOnly refuses writes. A backup source is

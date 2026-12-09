@@ -57,7 +57,8 @@ What the server sends otherwise is data: which roles, which release, and for
    a directory (`release.json`, `release.json.sig` and the archives, as the
    GitHub release has them), checked the same way.
 
-2. Under **Fleet → Machines**, an admin adds the machine with its roles. The page
+2. Under **Fleet → Machines**, an admin adds the machine with its roles, and the
+   [site](deployment.md#sites) it's at, if there's more than one. The page
    shows a one-time **onboarding link**, good for a day, the commands to use it,
    and the link as a QR code, for a phone to carry it to a machine with a browser.
 

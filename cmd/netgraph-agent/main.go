@@ -46,6 +46,7 @@ func run(ctx context.Context, args []string) error {
 	server := fs.String("server", envOr("NETGRAPH_SERVER", "http://127.0.0.1:8443"), "server URL; $NETGRAPH_SERVER")
 	tokenFile := fs.String("token-file", "", "file holding the agent token; $NETGRAPH_AGENT_TOKEN")
 	name := fs.String("name", os.Getenv("NETGRAPH_AGENT_NAME"), "agent name; default hostname; $NETGRAPH_AGENT_NAME")
+	site := fs.String("site", os.Getenv("NETGRAPH_SITE"), "the site this host is at, as a suggestion: a person's assignment on the server wins; $NETGRAPH_SITE")
 	interval := fs.Duration("interval", defaultInterval, "scan interval")
 	once := fs.Bool("once", false, "scan and upload once, then exit")
 	refresh := fs.Duration("refresh", time.Minute, "how often an unchanged open connection is sent again")
@@ -102,7 +103,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer closeScanner()
 	runner := &agent.Runner{Client: client, Scanner: scanner, Interval: *interval, Refresh: *refresh,
-		Hello: agent.Hello{Host: host, Version: buildinfo.Version}, Logf: logf}
+		Hello: agent.Hello{Host: host, Version: buildinfo.Version, Site: *site}, Logf: logf}
 	switch *enforceMode {
 	case "off", "":
 	default:

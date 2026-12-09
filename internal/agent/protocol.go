@@ -29,6 +29,8 @@ type Hello struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	Started      int64    `json:"started,omitempty"`
 	PIDs         int      `json:"pids,omitempty"`
+	// Site is the site its owner suggested with -site; the server decides.
+	Site string `json:"site,omitempty"`
 }
 
 // Process is a local process the agent observed.

@@ -795,6 +795,11 @@ type Sensor struct {
 	ConfigApplied bool               `json:"config_applied,omitempty"`
 	// TakesConfig is false for one too old to, or started with -remote-config=false.
 	TakesConfig bool `json:"takes_config,omitempty"`
+	// Site is where it is now (what it records is recorded there), and
+	// SiteHint the site it suggested with -site, when that's not where it is.
+	SiteID   int64  `json:"site_id,omitempty"`
+	Site     string `json:"site,omitempty"`
+	SiteHint string `json:"site_hint,omitempty"`
 }
 
 // How a sensor is doing.
@@ -1983,6 +1988,11 @@ type Agent struct {
 	Connections  int      `json:"connections"`
 	// UpgradeTo is the server's version, if this agent's is older. Nothing upgrades it.
 	UpgradeTo string `json:"upgrade_to,omitempty"`
+	// Site is where it is now (what it records is recorded there), and
+	// SiteHint the site it suggested with -site, when that's not where it is.
+	SiteID   int64  `json:"site_id,omitempty"`
+	Site     string `json:"site,omitempty"`
+	SiteHint string `json:"site_hint,omitempty"`
 }
 
 // Program is one program a host agent reported in a window: what it

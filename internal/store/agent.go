@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -20,12 +21,16 @@ func (s *Store) RegisterAgent(ctx context.Context, h *agent.Hello, boot string) 
 	now := s.cfg.Now().UTC().UnixMilli()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.w.ExecContext(ctx, `INSERT INTO agents (name, host, os, arch, version, capabilities, boot, seq, first_seen, last_seen)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-		ON CONFLICT(name) DO UPDATE SET host=excluded.host, os=excluded.os, arch=excluded.arch,
-		version=excluded.version, capabilities=excluded.capabilities, boot=excluded.boot, last_seen=excluded.last_seen, forgotten=0`,
-		h.Name, h.Host, h.OS, h.Arch, h.Version, string(caps), boot, now, now)
-	return err
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO agents (name, host, os, arch, version, capabilities, boot, seq, first_seen, last_seen)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+			ON CONFLICT(name) DO UPDATE SET host=excluded.host, os=excluded.os, arch=excluded.arch,
+			version=excluded.version, capabilities=excluded.capabilities, boot=excluded.boot, last_seen=excluded.last_seen, forgotten=0`,
+			h.Name, h.Host, h.OS, h.Arch, h.Version, string(caps), boot, now, now); err != nil {
+			return err
+		}
+		return placeReporter(ctx, tx, SiteAgent, h.Name, h.Site)
+	})
 }
 
 // IngestAgentBatch stores process and connection observations from one agent.
@@ -122,9 +127,9 @@ func (s *Store) IngestAgentBatch(ctx context.Context, b *agent.Batch) (map[strin
 		}
 		counts["actuals"]++
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO agents (name, boot, seq, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO agents (name, boot, seq, first_seen, last_seen, site_id) VALUES (?1, ?3, ?4, ?5, ?5, `+siteOf(SiteAgent)+`)
 		ON CONFLICT(name) DO UPDATE SET boot=CASE WHEN excluded.boot != '' THEN excluded.boot ELSE boot END,
-		seq=max(seq, excluded.seq), last_seen=excluded.last_seen, forgotten=0`, b.Agent, b.Boot, b.Seq, now, now); err != nil {
+		seq=max(seq, excluded.seq), last_seen=excluded.last_seen, forgotten=0`, b.Agent, "", b.Boot, b.Seq, now); err != nil {
 		return nil, err
 	}
 	return counts, tx.Commit()
@@ -133,8 +138,9 @@ func (s *Store) IngestAgentBatch(ctx context.Context, b *agent.Batch) (map[strin
 // Agents lists host agents with current counts.
 func (s *Store) Agents(ctx context.Context) ([]model.Agent, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT a.name, a.host, a.os, a.arch, a.version, a.capabilities, a.boot, a.seq, a.first_seen, a.last_seen,
-		(SELECT count(*) FROM agent_processes p WHERE p.agent=a.name), (SELECT count(*) FROM agent_connections c WHERE c.agent=a.name)
-		FROM agents a WHERE a.forgotten = 0 ORDER BY a.last_seen DESC`)
+		(SELECT count(*) FROM agent_processes p WHERE p.agent=a.name), (SELECT count(*) FROM agent_connections c WHERE c.agent=a.name),
+		a.site_id, COALESCE(st.name, ''), a.site_hint
+		FROM agents a LEFT JOIN sites st ON st.id = a.site_id WHERE a.forgotten = 0 ORDER BY a.last_seen DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -143,8 +149,12 @@ func (s *Store) Agents(ctx context.Context) ([]model.Agent, error) {
 	for rows.Next() {
 		var a model.Agent
 		var caps string
-		if err := rows.Scan(&a.Name, &a.Host, &a.OS, &a.Arch, &a.Version, &caps, &a.Boot, &a.Seq, &a.FirstSeen, &a.LastSeen, &a.Processes, &a.Connections); err != nil {
+		if err := rows.Scan(&a.Name, &a.Host, &a.OS, &a.Arch, &a.Version, &caps, &a.Boot, &a.Seq, &a.FirstSeen, &a.LastSeen, &a.Processes, &a.Connections,
+			&a.SiteID, &a.Site, &a.SiteHint); err != nil {
 			return nil, err
+		}
+		if a.SiteHint == a.Site {
+			a.SiteHint = ""
 		}
 		_ = json.Unmarshal([]byte(caps), &a.Capabilities)
 		if v := serverVersion(); buildinfo.Older(a.Version, v) {
