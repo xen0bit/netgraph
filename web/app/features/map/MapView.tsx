@@ -26,7 +26,7 @@ import { expanded, type Graph, type GraphEdge, type GraphNode, graph, graphQuery
 const optLabels: Record<(typeof optKeys)[number], [string, string]> = {
   collapse: ["Collapse addresses into names", "A destination reached by name is one node listing its addresses, not a node per address. Clients connecting in are always drawn by address."],
   dns: ["Lookups", "Draw DNS lookups, and lookups that led to no connection"],
-  sites: ["Sites", "One node per registrable domain: time.com for www.time.com, auth.time.com, …"],
+  sites: ["Group by domain", "One node per registrable domain: time.com for www.time.com, auth.time.com, …"],
   anomalies: ["Anomalies", "Outline what medium and high anomalies are about"],
   networks: ["Networks", "One node per network (AS) for addresses whose network the server knows"],
   processes: ["Processes", "The programs a host agent named, between a device and what they connected to"],

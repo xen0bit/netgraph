@@ -882,6 +882,27 @@ sensor before it first reports, so its first batch is already recorded there.
 What a sensor records is recorded at the site it was at then: moving it later
 leaves its history where it was.
 
+Planning sites:
+
+- **One site per address space**, not per building: a LAN and the Docker host
+  on it that NATs its containers are one site if nothing else numbers
+  172.17.0.0/16, two if another host does. A machine with its vendor's MAC
+  (a laptop) is one device at every site it visits; a private address or a
+  MAC a device made up (containers, VMs, a phone's private MAC) is per site.
+- **Give a site its prefixes** when traffic reaches it from another site
+  through a router or a tunnel: an address with no MAC of its own on the
+  sensor's link is placed at the one site whose prefixes hold it.
+- **Link sensors that see the same path** (Fleet → Sensors), a router and the
+  edge behind it or both ends of a tunnel, so each connection is kept once
+  ([links](concepts.md#links)).
+- **Place before the first report.** A site starts learning when its first
+  sensor reports: for a day, the devices it finds aren't reported as joining.
+  What a sensor recorded before it was placed stays at `default`.
+
+`site:branch` in the filter box, or the window bar's site switcher, keeps
+every view to one site; Devices → Assets lists each real thing with every site
+it was at.
+
 ## Securing it
 
 - Always set `NETGRAPH_TOKEN`. Without it (`-no-auth`) anyone who can reach
