@@ -156,6 +156,13 @@ that are easy to break.
   strings a device chose to send: bound what it reads, keep `FuzzClassify` passing,
   and return the reasons with the verdict. A person's answer beats it. Suggestions,
   such as linking a private MAC to a known device, change nothing until answered.
+- **Sites keep their address spaces apart** (`docs/concepts.md#sites`). Outside the default
+  site, a key for what's unique only within a network (a private, link-local or CGNAT address; a
+  locally administered MAC) is `<base>@<site id>` (`model.ScopedKey`); at the default site, and
+  for public addresses, names and vendors' MACs, keys never change. The rows' address columns hold
+  the same key, so never compare one with a bare address: parse it (`model.ParseIPKey`). A row's
+  site is the one its sensor was at when it was ingested: reassigning never rewrites history. Only
+  a person places a reporter at a site; its `-site` is a suggestion and never creates one.
 - **Correlation is by evidence.** Devices are found by the MAC that sent
   the packets. mDNS records go to the device holding their address, not
   the sender. DNS names prefer the lookup the connection's own SNI/Host

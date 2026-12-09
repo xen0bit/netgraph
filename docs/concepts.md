@@ -104,9 +104,10 @@ and a name learned later does not split it into two.
 **Which device.** The local end of a connection belongs to the MAC that
 sent its packets. The sensor reports it per connection, so a device stays
 correct when DHCP moves addresses around. Addresses are local if they are
-in a private, link-local or CGNAT range, or in a prefix of a sensor's
-capture interface (so a LAN with public IPv6 works). A host sending from
-`0.0.0.0` before DHCP gives it an address is still attributed by its MAC.
+in a private, link-local or CGNAT range, or in a prefix of a capture
+interface of a sensor at the same [site](#sites) (so a LAN with public IPv6
+works), or a prefix a person gave that site. A host sending from `0.0.0.0`
+before DHCP gives it an address is still attributed by its MAC.
 
 **Which way.** A connection's direction says which end is here: `out` (a
 device here opened it to something outside), `in` (something outside
@@ -135,6 +136,34 @@ announced itself is always preferred.
 **mDNS** records are credited to the device that holds their address, not
 to whoever sent the packet: reflectors and sleep proxies answer for other
 hosts. NetBIOS workgroup and browser-role names are not hostnames.
+
+## Sites
+
+A site is a network with its own address space ([placing sensors at
+sites](deployment.md#sites)). Two Docker hosts both number containers in
+172.17.0.0/16, and Docker derives each container's MAC from its address, so
+without sites two hosts' containers would be one device.
+
+What is unique only within a network takes its site: a private, link-local
+or CGNAT address, and a MAC a device made up rather than one its vendor
+assigned (Docker, virtual machines, a phone's private address). At any
+site but `default`, its key carries the site's id: `ip:172.17.0.2@2`,
+`device:02:42:ac:11:00:02@2`. Keys at `default` look as they always did, so
+a database from before sites changed nothing. Everything else keeps one key
+everywhere: a public address, a name, and a MAC from its vendor. A laptop
+that roams between home and the office is one device, holding an address at
+each.
+
+An address with no evidence of its own site (no MAC on the site's link sent
+it, as when it arrives through the router from across a site-to-site link)
+belongs to the one other site whose prefixes cover it, if exactly one does.
+
+A row is recorded at the site its sensor was at then. Moving a sensor to
+another site changes where it records from then on; what it recorded before
+stays where it was, including whatever it recorded before it had a site.
+
+A filter term `ip:172.17.0.2` matches that address at every site, as a
+prefix `ip:172.17.0.0/16` does; `ip:172.17.0.2@2` matches one site's.
 
 ## The graph
 

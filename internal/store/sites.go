@@ -323,8 +323,9 @@ func (s *Store) sitesChanged(ctx context.Context) {
 	s.sitesChangedLocked(ctx)
 }
 
-func (s *Store) sitesChangedLocked(context.Context) {
+func (s *Store) sitesChangedLocked(ctx context.Context) {
 	s.sitesGen.Add(1)
+	s.reloadNets(ctx)
 	s.invalidateAnomalies()
 }
 
@@ -345,4 +346,33 @@ func (s *Store) siteNames(ctx context.Context) (map[int64]string, error) {
 		out[id] = name
 	}
 	return out, rows.Err()
+}
+
+// otherSites lists the ids of the sites past the default, cached until sites change.
+func (s *Store) otherSites() []int64 {
+	gen := s.sitesGen.Load()
+	if c := s.siteIDCache.Load(); c != nil && c.gen == gen {
+		return c.ids
+	}
+	var ids []int64
+	rows, err := s.r.Query(`SELECT id FROM sites WHERE id > 1 ORDER BY id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	if rows.Err() == nil {
+		s.siteIDCache.Store(&siteIDCacheEntry{gen: gen, ids: ids})
+	}
+	return ids
+}
+
+type siteIDCacheEntry struct {
+	gen uint64
+	ids []int64
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/xen0bit/netgraph/internal/agent"
@@ -55,6 +56,12 @@ func (s *Store) IngestAgentBatch(ctx context.Context, b *agent.Batch) (map[strin
 		return nil, err
 	}
 	defer tx.Rollback()
+	// A host's addresses are keyed as its site's sensors key them, so its
+	// sockets match only connections at its own site.
+	site := DefaultSite
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT site_id FROM agents WHERE name = ?1), `+siteOf(SiteAgent)+`)`, b.Agent, "").Scan(&site); err != nil {
+		return nil, err
+	}
 	for _, p := range b.Processes {
 		// A PID alone names nothing (agents up to 0.2.0 sent the owners of
 		// sockets they couldn't read), and would blank a good row.
@@ -104,7 +111,7 @@ func (s *Store) IngestAgentBatch(ctx context.Context, b *agent.Batch) (map[strin
 			last_seen=max(last_seen, excluded.last_seen), sni=excluded.sni, http_host=excluded.http_host,
 			predicted=excluded.predicted, scope=excluded.scope, actual=excluded.actual, rule=excluded.rule, reason=excluded.reason,
 			stalled=excluded.stalled`,
-			b.Agent, clip(c.Key, 256), c.Proto, c.LocalIP, c.LocalPort, c.RemoteIP, c.RemotePort, c.Direction, c.State,
+			b.Agent, clip(c.Key, 256), c.Proto, s.agentAddrKey(site, c.LocalIP, true), c.LocalPort, s.agentAddrKey(site, c.RemoteIP, false), c.RemotePort, c.Direction, c.State,
 			c.PID, c.UID, clip(c.App, 256), clip(c.Path, 1024), clip(c.CodeID, 128), clip(c.SHA256, 128),
 			c.BytesOut, c.BytesIn, first, last, clip(c.SNI, 255), clip(c.HTTPHost, 255),
 			clip(c.Predicted, 16), clip(c.Scope, 16), clip(c.Actual, 16), clip(c.Rule, 256), clip(c.Reason, 512), boolInt(c.Stalled))
@@ -233,4 +240,14 @@ func (s *Store) AgentPolicy(ctx context.Context) (*agent.PolicyResponse, error) 
 		out.Profile, out.Mode = pr.Name, pr.Mode
 	}
 	return out, nil
+}
+
+// agentAddrKey is the key of an address an agent reported at site: its own
+// addresses are on its site's link. Anything that isn't an address stays as sent.
+func (s *Store) agentAddrKey(site int64, addr string, own bool) string {
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return addr
+	}
+	return s.nets.addrKey(site, a, own)
 }

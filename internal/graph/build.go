@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"iter"
 	"maps"
-	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -430,12 +429,12 @@ func comparePort(a, b string) int {
 }
 
 func compareAddr(a, b string) int {
-	x, e1 := netip.ParseAddr(a)
-	y, e2 := netip.ParseAddr(b)
+	x, sx, e1 := model.ParseIPKey(a)
+	y, sy, e2 := model.ParseIPKey(b)
 	if e1 != nil || e2 != nil {
 		return cmp.Compare(a, b)
 	}
-	return x.Compare(y)
+	return cmp.Or(x.Compare(y), cmp.Compare(sx, sy))
 }
 
 // Sides of a device's connections, which Top N keeps apart.
@@ -777,7 +776,7 @@ func (b *builder) connect(src, dst string, fl model.Flow) {
 		setAttr(n, "country", fl.Country)
 	}
 	if kind == model.KindIP {
-		if a, err := netip.ParseAddr(key); err == nil && (a.IsPrivate() || a.IsLinkLocalUnicast()) {
+		if a, _, err := model.ParseIPKey(key); err == nil && (a.IsPrivate() || a.IsLinkLocalUnicast()) {
 			n.Local = true
 		}
 		// The address's network, when it is not drawn as one.
