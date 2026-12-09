@@ -5,6 +5,7 @@ import { Badge } from "../../ui/Badge";
 import { type Column, DataTable, addrKey } from "../../ui/DataTable";
 import { Sub } from "../cells";
 import { useTable } from "../useTable";
+import { showKey } from "../../core/sites";
 
 export interface Device {
   id: string;
@@ -66,7 +67,7 @@ const columns: Column<Device>[] = [
           <Badge key={g}>{g}</Badge>
         ))}
         {d.user_label && d.auto_label && <Sub>{d.auto_label}</Sub>}
-        <Sub mono>{d.mac}</Sub>
+        <Sub mono>{showKey(d.mac)}</Sub>
       </>
     ),
     sort: (d) => d.label,
@@ -74,7 +75,7 @@ const columns: Column<Device>[] = [
   },
   { label: "Type", title: "What it probably is, from what it said about itself; open it for why", cell: (d) => <Type d={d} />, sort: (d) => d.type, term: (d) => d.type && `type:${d.type}` },
   { label: "Vendor", cell: (d) => (<>{d.randomized ? "private MAC" : d.vendor_short || d.vendor || ""}{d.role && <> <Badge>{d.role}</Badge></>}</>), sort: (d) => (d.randomized ? "private MAC" : d.vendor_short || d.vendor) },
-  { label: "Addresses", cell: (d) => <span class="mono">{(d.ips ?? []).map((ip) => <div key={ip}>{ip}</div>)}</span>, sort: (d) => addrKey(d.ips?.[0]) },
+  { label: "Addresses", cell: (d) => <span class="mono">{(d.ips ?? []).map((ip) => <div key={ip}>{showKey(ip)}</div>)}</span>, sort: (d) => addrKey(d.ips?.[0]) },
   {
     label: "Hostnames · services",
     cell: (d) => (

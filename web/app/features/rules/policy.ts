@@ -1,6 +1,7 @@
 // The policy builder's draft: it lives in this browser. Nothing here changes
 // the network; the server only simulates a policy and writes it out.
 import { signal } from "@preact/signals";
+import { splitKey } from "../../core/sites";
 import { keys, storage } from "../../core/storage";
 
 export interface Rule {
@@ -50,7 +51,8 @@ export function saveDraft(p: Policy): void {
 function zoneFor(p: Policy, deviceID: string): string {
   const found = p.zones.find((z) => z.devices.length === 1 && z.devices[0] === deviceID);
   if (found) return found.name;
-  let name = `device-${deviceID.slice("device:".length).replaceAll(":", "")}`;
+  // A device at another site keeps its site in the name: device-0242ac110002-s2.
+  let name = `device-${deviceID.slice("device:".length).replaceAll(":", "").replace("@", "-s")}`;
   while (p.zones.some((z) => z.name === name)) name += "-";
   p.zones.push({ name, devices: [deviceID] });
   return name;
@@ -62,6 +64,8 @@ function selectorFor(p: Policy, id: string): string | null {
   const i = id.indexOf(":");
   const kind = id.slice(0, i);
   if (kind === "device") return `zone:${zoneFor(p, id)}`;
+  // Another site's address names nothing one firewall can tell apart.
+  if (kind === "ip" && splitKey(id.slice(i + 1))[1]) return null;
   if (["site", "domain", "ip", "asn", "country"].includes(kind)) return `${kind}:${id.slice(i + 1)}`;
   return null;
 }
