@@ -31,6 +31,7 @@ type Backend interface {
 	Entity(ctx context.Context, id string, f Filter) (*EntityDetail, error)
 	Sensors(ctx context.Context) ([]Sensor, error)
 	Sites(ctx context.Context) ([]Site, error)
+	Assets(ctx context.Context, f Filter) ([]Asset, error)
 	WiFi(ctx context.Context, f Filter) ([]WiFiNetwork, error)
 	Anomalies(ctx context.Context, f Filter) (*AnomalyReport, error)
 	Search(ctx context.Context, q string, limit int) ([]SearchResult, error)

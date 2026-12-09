@@ -54,6 +54,7 @@ export const areas: Area[] = [
     windowed: true,
     subs: [
       { id: "", label: "Devices", classic: "devices" },
+      { id: "assets", label: "Assets" },
       { id: "programs", label: "Programs", classic: "processes" },
       { id: "presence", label: "Presence", classic: "presence" },
       { id: "confirm", label: "To confirm", classic: "links", plain: true },

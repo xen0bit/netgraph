@@ -199,6 +199,11 @@ func (c *Client) Sensors(ctx context.Context) ([]model.Sensor, error) {
 	return v, c.getJSON(ctx, "/api/v1/sensors", nil, &v)
 }
 
+func (c *Client) Assets(ctx context.Context, f model.Filter) ([]model.Asset, error) {
+	var v []model.Asset
+	return v, c.getJSON(ctx, "/api/v1/assets", f.Values(), &v)
+}
+
 func (c *Client) Sites(ctx context.Context) ([]model.Site, error) {
 	var v []model.Site
 	return v, c.getJSON(ctx, "/api/v1/sites", nil, &v)

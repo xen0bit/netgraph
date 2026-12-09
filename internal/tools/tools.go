@@ -30,6 +30,7 @@ type Backend interface {
 	Entity(ctx context.Context, id string, f model.Filter) (*model.EntityDetail, error)
 	Sensors(ctx context.Context) ([]model.Sensor, error)
 	Sites(ctx context.Context) ([]model.Site, error)
+	Assets(ctx context.Context, f model.Filter) ([]model.Asset, error)
 	Anomalies(ctx context.Context, f model.Filter) (*model.AnomalyReport, error)
 	Search(ctx context.Context, q string, limit int) ([]model.SearchResult, error)
 	Story(ctx context.Context, id string, f model.Filter) (*model.Story, error)
@@ -198,6 +199,18 @@ var List = []Tool{
 	{
 		Name: "sensors", Description: "The sensors reporting to this server, when each last reported and what it watches. If a window looks empty, check this first.",
 		run: func(ctx context.Context, b Backend, _ args) (any, error) { return b.Sensors(ctx) },
+	},
+	{
+		Name: "assets", Description: "What is owned, one row per real thing as far as evidence goes: a device, the private MACs a person linked to it, the host agent, machine, sensor and VPN identity proved to be it, where it was, and how netgraph sees it (coverage: network, dns, agent, vpn).",
+		Params: withWindow(Param{Name: "device", Description: "a name, MAC, type:printer, owner:alice or group:iot"}),
+		run: func(ctx context.Context, b Backend, a args) (any, error) {
+			f, err := a.filter()
+			if err != nil {
+				return nil, err
+			}
+			f.Limit = maxRows
+			return b.Assets(ctx, f)
+		},
 	},
 	{
 		Name: "sites", Description: "The sites: networks with their own address space, and who reports from each. Outside the default site, a private address or a made-up MAC carries its site's id (172.17.0.2@2), so the same address at two sites is two things.",

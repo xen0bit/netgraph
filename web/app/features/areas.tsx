@@ -24,6 +24,7 @@ import { Builder } from "./rules/Builder";
 import { Blocklists, Decisions, Profiles, Saved } from "./rules/Lists";
 import { DNSRules } from "./rules/DNSRules";
 import { Devices } from "./devices/Devices";
+import { Assets } from "./devices/Assets";
 import { Programs } from "./devices/Programs";
 import { MapView } from "./map/MapView";
 import { Anomalies, Inbox, Incidents, Insights } from "./findings/Findings";
@@ -36,7 +37,7 @@ export const built: Record<string, Views> = {
   rules: { "": Builder, saved: Saved, blocklists: Blocklists, profiles: Profiles, decisions: Decisions, dns: DNSRules },
   findings: { "": Inbox, anomalies: Anomalies, incidents: Incidents, insights: Insights },
   activity: { "": Connections, destinations: Destinations, dns: DNS, facts: Facts, live: Live, internet: Internet },
-  devices: { "": Devices, programs: Programs, presence: PresenceView, confirm: Confirm, passport: Passport },
+  devices: { "": Devices, assets: Assets, programs: Programs, presence: PresenceView, confirm: Confirm, passport: Passport },
   wireless: { "": Networks, airspace: Airspace },
   settings: { "": Settings },
 };

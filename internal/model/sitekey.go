@@ -73,3 +73,36 @@ type Site struct {
 	Agents  []string `json:"agents"`
 	Clients []string `json:"clients"`
 }
+
+// Asset is one real thing, as far as evidence says: a device, the private
+// MACs a person said are it, and the host agent, machine, sensor and VPN
+// identity proved to be on it.
+type Asset struct {
+	ID        string   `json:"id"` // its device's entity id
+	Label     string   `json:"label"`
+	MACs      []string `json:"macs"` // device keys: its own, then the private MACs a person linked
+	Type      string   `json:"type,omitempty"`
+	Owner     string   `json:"owner,omitempty"`
+	Groups    []string `json:"groups,omitempty"`
+	Vendor    string   `json:"vendor,omitempty"`
+	Role      string   `json:"role,omitempty"`
+	Sites     []string `json:"sites"` // where it was recorded in the window, by name
+	IPs       []string `json:"ips,omitempty"`
+	FirstSeen int64    `json:"first_seen"`
+	LastSeen  int64    `json:"last_seen"`
+	Bytes     uint64   `json:"bytes"`
+	// Agent is the host agent whose sockets matched its connections, and
+	// Host what that agent calls its host.
+	Agent string `json:"agent,omitempty"`
+	Host  string `json:"host,omitempty"`
+	// Sensor is the sensor it is (a router's own interface), and Client the
+	// netgraph-client machine whose roles report under that agent's or
+	// sensor's name.
+	Sensor string `json:"sensor,omitempty"`
+	Client string `json:"client,omitempty"`
+	// VPN is the managed VPN identity its machine connected as in the window.
+	VPN string `json:"vpn,omitempty"`
+	// Coverage is how netgraph sees it: network (a sensor recorded its
+	// traffic), dns (its lookups), agent, vpn.
+	Coverage []string `json:"coverage"`
+}
