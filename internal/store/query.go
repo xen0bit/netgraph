@@ -271,6 +271,10 @@ func protoNumber(p string) (int, bool) {
 	return n, err == nil
 }
 
+// siteCond matches a row's site by the site's name or id; its arguments are
+// the term, twice.
+const siteCond = "site_id IN (SELECT id FROM sites WHERE name = ? OR CAST(id AS TEXT) = ?)"
+
 // flowCols are the columns flowWhere filters on, which raw flows and
 // traffic_hourly name differently.
 type flowCols struct {
@@ -341,6 +345,10 @@ func (s *Store) flowWhere(ctx context.Context, f model.Filter, w *where, cols fl
 			w.args = append(w.args, glob(f.Domain))
 		}
 		w.conds = append(w.conds, "("+strings.Join(ors, " OR ")+")")
+	}
+	if f.Site != "" {
+		// Raw rows and rollups alike record the site they were recorded at.
+		w.add(siteCond, f.Site, f.Site)
 	}
 	if f.Port != 0 {
 		w.add(cols.port+" = ?", f.Port)
@@ -510,6 +518,7 @@ func deviceLabel(mac, label string, attrs map[string]string) string {
 	if label != "" {
 		return label
 	}
+	mac, _ = model.SplitScopedKey(mac) // the site is said elsewhere
 	suffix := mac
 	if len(mac) >= 8 {
 		suffix = mac[len(mac)-8:]
@@ -965,9 +974,12 @@ func (s *Store) dnsWhere(ctx context.Context, f model.Filter, from, to int64) (*
 	if f.Sensor != "" {
 		w.add("sensor_id IN (SELECT id FROM sensors WHERE name = ?)", f.Sensor)
 	}
-	// A lookup leaves only by the terms a lookup has: its device, name, address and sensor.
-	if n := f.Not; n != nil && (n.Device != "" || n.Domain != "" || n.IP != "" || n.Sensor != "") {
-		nf := model.Filter{Device: n.Device, Domain: n.Domain, IP: n.IP, Sensor: n.Sensor}
+	if f.Site != "" {
+		w.add(siteCond, f.Site, f.Site)
+	}
+	// A lookup leaves only by the terms a lookup has: its device, name, address, sensor and site.
+	if n := f.Not; n != nil && (n.Device != "" || n.Domain != "" || n.IP != "" || n.Sensor != "" || n.Site != "") {
+		nf := model.Filter{Device: n.Device, Domain: n.Domain, IP: n.IP, Sensor: n.Sensor, Site: n.Site}
 		nw, err := s.dnsWhere(ctx, nf, from, to)
 		if err != nil {
 			return nil, err
@@ -1239,13 +1251,19 @@ func (s *Store) Devices(ctx context.Context, f model.Filter) ([]model.Device, er
 		for _, id := range matched {
 			keep[id] = true
 		}
-	case f.Domain != "" || f.IP != "":
+	case f.Domain != "" || f.IP != "" || f.Site != "":
 		keep = map[int64]bool{}
 		for id := range flowSet {
 			keep[id] = true
 		}
 		for id := range dnsSet {
 			keep[id] = true
+		}
+		if f.Site != "" && f.Domain == "" && f.IP == "" {
+			// At a site, a device that only said who it is there counts too.
+			if err := s.devicesObservedAt(ctx, f.Site, from, to, keep); err != nil {
+				return nil, err
+			}
 		}
 	}
 	selected := map[int64]bool{}
@@ -1274,6 +1292,7 @@ func (s *Store) Devices(ctx context.Context, f model.Filter) ([]model.Device, er
 		var a map[string]string
 		_ = json.Unmarshal([]byte(attrs), &a)
 		e.ID = model.EntityID(model.KindDevice, e.MAC)
+		_, e.Site = model.SplitScopedKey(e.MAC)
 		e.Label = deviceLabel(e.MAC, e.Label, a)
 		if a["user_label"] != "" {
 			e.UserLabel, e.AutoLabel = true, deviceLabel(e.MAC, a["auto_label"], a)
@@ -1345,6 +1364,7 @@ func (s *Store) Devices(ctx context.Context, f model.Filter) ([]model.Device, er
 			continue
 		}
 		d.ID, d.MAC, d.Label, d.Vendor, d.VendorShort, d.Randomized, d.Role = e.ID, e.MAC, e.Label, e.Vendor, e.VendorShort, e.Randomized, e.Role
+		d.Site = e.Site
 		d.UserLabel, d.AutoLabel = e.UserLabel, e.AutoLabel
 		d.FirstSeen, d.LastSeen = e.FirstSeen, e.LastSeen
 		// An address filter can select a device by its own address even
@@ -2066,6 +2086,9 @@ func (s *Store) dnsHourlyWhere(ctx context.Context, f model.Filter, from, to int
 	if f.Domain != "" {
 		w.add("lower(qname) GLOB ?", glob(f.Domain))
 	}
+	if f.Site != "" {
+		w.add(siteCond, f.Site, f.Site)
+	}
 	return w, nil
 }
 
@@ -2360,4 +2383,23 @@ func (s *Store) Sensors(ctx context.Context) ([]model.Sensor, error) {
 		}
 	}
 	return out, nil
+}
+
+// devicesObservedAt adds the devices with an identity observation at a site in
+// the window: one that said who it is there and sent nothing else.
+func (s *Store) devicesObservedAt(ctx context.Context, site string, from, to int64, into map[int64]bool) error {
+	rows, err := s.r.QueryContext(ctx, `SELECT DISTINCT device FROM observations WHERE ts >= ? AND ts < ? AND device != 0 AND `+siteCond,
+		from, to, site, site)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		into[id] = true
+	}
+	return rows.Err()
 }

@@ -21,14 +21,17 @@ export const filterKeys: ReadonlyArray<readonly [string, string]> = [
   ["user:", "a VPN user, as an edge proved them"],
   ["session:", "one VPN session's number"],
   ["sensor:", "what one sensor or edge recorded"],
+  ["site:", "one site: what its sensors recorded"],
   ["ja4:", "a TLS client fingerprint"],
   ["-", "put in front of a term to leave out what it matches"],
 ];
 
 const aliases: Record<string, string> = { dev: "device", d: "device", name: "domain", host: "domain", as: "asn", country: "cc", direction: "dir", fp: "ja4" };
-const keys = ["device", "type", "owner", "group", "ip", "domain", "port", "proto", "app", "dir", "asn", "cc", "process", "user", "session", "sensor", "ja4", "multicast"];
+const keys = ["device", "type", "owner", "group", "ip", "domain", "port", "proto", "app", "dir", "asn", "cc", "process", "user", "session", "sensor", "site", "ja4", "multicast"];
 const colons = (s: string) => (s.match(/:/g) ?? []).length;
 const looksIP = (s: string) => /^[0-9a-f:.]+(\/\d{1,3})?$/i.test(s);
+// A key outside the default site carries the site's id: 172.17.0.2@2.
+const scoped = (s: string) => /^(.+)@[1-9][0-9]*$/.exec(s)?.[1];
 
 // splitFilter splits on spaces outside quotes, honouring backslash escapes.
 export function splitFilter(s: string): string[] {
@@ -73,7 +76,10 @@ export function filterParams(s: string): Record<string, string> {
     const v = tok.slice(i + 1);
     if (one && aliases[k]) k = aliases[k]!;
     if (i < 0 || (!one && !keys.includes(k))) {
-      if (colons(tok) === 5 && tok.length === 17) out[`${pre}device`] = tok;
+      const base = scoped(tok);
+      if (base && colons(base) === 5 && base.length === 17) out[`${pre}device`] = tok;
+      else if (base && looksIP(base) && !base.includes("/")) out[`${pre}ip`] = tok;
+      else if (colons(tok) === 5 && tok.length === 17) out[`${pre}device`] = tok;
       else if (colons(tok) >= 2 && looksIP(tok)) out[`${pre}ip`] = tok;
       else out[`${pre}domain`] = tok;
     } else if (k === "type" || k === "owner" || k === "group") out[`${pre}device`] = `${k}:${v}`;

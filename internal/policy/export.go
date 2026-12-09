@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/xen0bit/netgraph/internal/model"
 )
 
 // Export turns a policy into a firewall's configuration, for a person to read and apply.
@@ -67,9 +69,16 @@ const (
 type addrSet struct {
 	any    bool
 	v4, v6 []string
+	// elsewhere counts the addresses at a site other than the default
+	// (10.0.0.5@2): one firewall can't tell them from the default's.
+	elsewhere int
 }
 
 func (s *addrSet) add(addr string) {
+	if _, site := model.SplitScopedKey(addr); site != 0 {
+		s.elsewhere++
+		return
+	}
 	if p, err := netip.ParsePrefix(addr); err == nil {
 		if p.Addr().Is4() {
 			s.v4 = append(s.v4, p.Masked().String())
@@ -206,6 +215,9 @@ func compile(p *Policy, obs Observed) plan {
 		}
 		if set.finish() {
 			warn("zone %q has more addresses than this exports", safe(z.Name))
+		}
+		if set.elsewhere > 0 {
+			warn("zone %q has %d addresses at other sites, left out: a firewall at one site can't tell them apart", safe(z.Name), set.elsewhere)
 		}
 		if members[z.Name] == 0 {
 			warn("zone %q matches no device seen in this window", safe(z.Name))

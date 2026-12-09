@@ -3,6 +3,7 @@ package store
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,10 +76,10 @@ func (s *Store) Anomalies(ctx context.Context, f model.Filter) (*model.AnomalyRe
 	// rather than its exact edges: a live view would otherwise run every
 	// check on every refresh. It is cached for less, since the report
 	// depends on the clock (sensor_silent).
-	key, ttl := fmt.Sprintf("%d|%d|%s", from, to, f.Device), time.Minute
+	key, ttl := fmt.Sprintf("%d|%d|%s|%s", from, to, f.Device, f.Site), time.Minute
 	now := s.cfg.Now()
 	if d := now.Sub(time.UnixMilli(to)); d > -anomalyLiveEdge && d < anomalyLiveEdge {
-		key, ttl = fmt.Sprintf("live|%d|%s", to-from, f.Device), anomalyLiveTTL
+		key, ttl = fmt.Sprintf("live|%d|%s|%s", to-from, f.Device, f.Site), anomalyLiveTTL
 	}
 	for {
 		s.anomMu.Lock()
@@ -224,6 +225,20 @@ func (s *Store) computeAnomalies(ctx context.Context, f model.Filter, from, to i
 		}
 		out = slices.DeleteFunc(out, func(x model.Anomaly) bool { return !keep[x.Device] })
 	}
+	if f.Site != "" {
+		// A finding is a site's when its device or entity's key names it,
+		// or, for one known everywhere, when it was there in the window.
+		var site int64
+		err := s.r.QueryRowContext(ctx, `SELECT id FROM sites WHERE name = ? OR CAST(id AS TEXT) = ?`, f.Site, f.Site).Scan(&site)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		there, err := s.devicesAtSite(ctx, site, from, to)
+		if err != nil {
+			return nil, err
+		}
+		out = slices.DeleteFunc(out, func(x model.Anomaly) bool { return !anomalyAtSite(x, site, there) })
+	}
 	mutes, err := s.AnomalyMutes(ctx, true)
 	if err != nil {
 		return nil, err
@@ -254,6 +269,8 @@ type anomalies struct {
 	since    int64
 	devs     map[int64]*anomalyDevice
 	out      []model.Anomaly
+	// sinceBySite is when each site's first sensor reported.
+	sinceBySite map[int64]int64
 }
 
 func (a *anomalies) add(x model.Anomaly) { a.out = append(a.out, x) }
@@ -331,6 +348,15 @@ func (a *anomalies) newDevices(ctx context.Context) error {
 		}
 		d := newAnomalyDevice(mac, label, first, attrs)
 		if d.role == "router" || a.since == 0 || d.joined-a.since < AnomalyHistory.Milliseconds() {
+			continue
+		}
+		// A site is learning its first day too: onboarding one is not every
+		// device on it joining.
+		since, err := a.siteSince(ctx, mac)
+		if err != nil {
+			return err
+		}
+		if d.joined-since < AnomalyHistory.Milliseconds() {
 			continue
 		}
 		sev, who := model.SeverityMedium, d.vendor
@@ -1104,4 +1130,80 @@ func protoName(p int) string {
 		return "icmp"
 	}
 	return strconv.Itoa(p)
+}
+
+// siteSince is when the site a device joined at first reported: its key's
+// site, or for a device known everywhere, the site of its first observation.
+func (a *anomalies) siteSince(ctx context.Context, key string) (int64, error) {
+	if a.sinceBySite == nil {
+		a.sinceBySite = map[int64]int64{}
+		rows, err := a.s.r.QueryContext(ctx, `SELECT site_id, min(first_seen) FROM sensors WHERE first_seen > 0 GROUP BY site_id`)
+		if err != nil {
+			return 0, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var site, first int64
+			if err := rows.Scan(&site, &first); err != nil {
+				return 0, err
+			}
+			a.sinceBySite[site] = first
+		}
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+	}
+	_, site := model.SplitScopedKey(key)
+	if site == 0 {
+		site = DefaultSite
+		if len(a.sinceBySite) > 1 {
+			if err := a.s.r.QueryRowContext(ctx, `SELECT o.site_id FROM observations o JOIN entities e ON e.id = o.device
+				WHERE e.kind = 'device' AND e.key = ? ORDER BY o.ts LIMIT 1`, key).Scan(&site); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return 0, err
+			}
+		}
+	}
+	if since, ok := a.sinceBySite[site]; ok {
+		return since, nil
+	}
+	return a.since, nil
+}
+
+// devicesAtSite are the ids ("device:KEY") of the devices with a connection,
+// lookup or observation recorded at site in the window.
+func (s *Store) devicesAtSite(ctx context.Context, site, from, to int64) (map[string]bool, error) {
+	out := map[string]bool{}
+	rows, err := s.r.QueryContext(ctx, `SELECT e.key FROM entities e WHERE e.kind = 'device' AND e.id IN (
+		SELECT client_device FROM connections WHERE site_id = ?1 AND last_seen >= ?2 AND first_seen < ?3
+		UNION SELECT client_device FROM dns WHERE site_id = ?1 AND ts >= ?2 AND ts < ?3
+		UNION SELECT device FROM observations WHERE site_id = ?1 AND ts >= ?2 AND ts < ?3)`, site, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out[model.EntityID(model.KindDevice, k)] = true
+	}
+	return out, rows.Err()
+}
+
+// anomalyAtSite is whether a finding belongs to a site: by the site its keys
+// name, else by its device having been there.
+func anomalyAtSite(x model.Anomaly, site int64, there map[string]bool) bool {
+	for _, id := range []string{x.Device, x.Entity} {
+		if _, k, ok := strings.Cut(id, ":"); ok {
+			if _, s := model.SplitScopedKey(k); s != 0 {
+				return s == site
+			}
+		}
+	}
+	if x.Device != "" {
+		return there[x.Device]
+	}
+	// One about no device (a sensor gone quiet, an access point): only the default site's.
+	return site == DefaultSite
 }

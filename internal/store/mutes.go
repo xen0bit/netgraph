@@ -20,7 +20,7 @@ func normalizeMute(m *model.AnomalyMute) {
 	m.Entity = strings.TrimSpace(m.Entity)
 	if m.Device != "" {
 		raw := strings.TrimPrefix(m.Device, "device:")
-		if mac, ok := normMAC(raw); ok {
+		if mac, ok := deviceKey(raw); ok {
 			m.Device = model.EntityID(model.KindDevice, mac)
 		}
 	}

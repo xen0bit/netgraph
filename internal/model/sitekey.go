@@ -59,3 +59,17 @@ func LocallyAdministered(mac string) bool {
 	b, err := strconv.ParseUint(mac[:2], 16, 8)
 	return err == nil && b&0x02 != 0 && b&0x01 == 0
 }
+
+// Site is a network with its own address space: what's unique only within a
+// network is keyed with its id outside the default site (ScopedKey).
+type Site struct {
+	ID       int64          `json:"id"`
+	Name     string         `json:"name"`
+	Prefixes []netip.Prefix `json:"prefixes"`
+	Notes    string         `json:"notes,omitempty"`
+	Created  int64          `json:"created,omitempty"`
+	// Who is there now: sensors (edges included), host agents and clients.
+	Sensors []string `json:"sensors"`
+	Agents  []string `json:"agents"`
+	Clients []string `json:"clients"`
+}

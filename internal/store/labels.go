@@ -29,7 +29,7 @@ func (s *Store) SetDeviceLabel(ctx context.Context, mac, label string) error {
 	if s.w == nil {
 		return errors.New("database is open read-only")
 	}
-	m, ok := normMAC(mac)
+	m, ok := deviceKey(mac)
 	if !ok {
 		return fmt.Errorf("%w: MAC %q", ErrInvalid, mac)
 	}

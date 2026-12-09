@@ -44,6 +44,7 @@ front of a term leaves out what it matches: `device:laptop -domain:*.apple.com`.
 | `process:` | a program a [host agent](agent.md) named, as `device:MAC/name`: the connections whose sockets its agent reported for that program |
 | `user:`, `session:` | the connections attributed to a VPN user (exact, or a glob) or to one session, from what an [edge](edge.md) reported |
 | `sensor:` | what one sensor or edge recorded |
+| `site:` | what one [site](concepts.md#sites)'s sensors recorded, by name; its devices and its findings. `172.17.0.2@2` or `02:42:ac:11:00:02@2` typed bare is that address or device at site 2 |
 | `ja4:` | connections whose TLS client sent that fingerprint |
 
 `process:`, `user:`, `session:`, `sensor:` and `ja4:` need raw connections:

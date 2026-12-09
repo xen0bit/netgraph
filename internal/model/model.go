@@ -30,6 +30,7 @@ type Backend interface {
 	Graph(ctx context.Context, f Filter, o GraphOptions) (*Graph, error)
 	Entity(ctx context.Context, id string, f Filter) (*EntityDetail, error)
 	Sensors(ctx context.Context) ([]Sensor, error)
+	Sites(ctx context.Context) ([]Site, error)
 	WiFi(ctx context.Context, f Filter) ([]WiFiNetwork, error)
 	Anomalies(ctx context.Context, f Filter) (*AnomalyReport, error)
 	Search(ctx context.Context, q string, limit int) ([]SearchResult, error)
@@ -88,7 +89,10 @@ type Filter struct {
 	User    string
 	Session int64
 	Sensor  string // the sensor or edge that recorded it
-	JA4     string // the client's TLS fingerprint
+	// Site is the site it was recorded at, by name (or id): see ScopedKey.
+	// Not "site" in the graph's sense, a registrable domain.
+	Site string
+	JA4  string // the client's TLS fingerprint
 	// Not leaves out what any one of its terms matches: "-domain:x".
 	Not *Filter
 
@@ -109,7 +113,7 @@ func (f Filter) Narrow() bool {
 
 // terms is whether the filter has any term at all, windows and paging aside.
 func (f Filter) terms() bool {
-	return f.Narrow() || f.Device != "" || f.IP != "" || f.Domain != ""
+	return f.Narrow() || f.Device != "" || f.IP != "" || f.Domain != "" || f.Site != ""
 }
 
 // FlowSorts are the columns flows can be sorted by on the server, each with
@@ -195,14 +199,17 @@ type Summary struct {
 
 // Device is a local machine, identified by MAC.
 type Device struct {
-	ID           string   `json:"id"` // "device:<mac>"
-	MAC          string   `json:"mac"`
-	Label        string   `json:"label"`
-	UserLabel    bool     `json:"user_label,omitempty"` // Label was set by hand
-	AutoLabel    string   `json:"auto_label,omitempty"` // the automatic name, when UserLabel
-	Vendor       string   `json:"vendor,omitempty"`
-	VendorShort  string   `json:"vendor_short,omitempty"` // "Apple" for "Apple, Inc."
-	Randomized   bool     `json:"randomized,omitempty"`
+	ID          string `json:"id"` // "device:<mac>"
+	MAC         string `json:"mac"`
+	Label       string `json:"label"`
+	UserLabel   bool   `json:"user_label,omitempty"` // Label was set by hand
+	AutoLabel   string `json:"auto_label,omitempty"` // the automatic name, when UserLabel
+	Vendor      string `json:"vendor,omitempty"`
+	VendorShort string `json:"vendor_short,omitempty"` // "Apple" for "Apple, Inc."
+	Randomized  bool   `json:"randomized,omitempty"`
+	// Site is the site its key names, for a device whose MAC is unique only
+	// there (MAC then carries it: see ScopedKey); 0 for one known everywhere.
+	Site         int64    `json:"site,omitempty"`
 	Role         string   `json:"role,omitempty"` // router, ...
 	IPs          []string `json:"ips,omitempty"`
 	Hostnames    []string `json:"hostnames,omitempty"`
@@ -1483,6 +1490,7 @@ func (f Filter) setTerms(v url.Values, prefix string) {
 	set("process", f.Process)
 	set("user", f.User)
 	set("sensor", f.Sensor)
+	set("site", f.Site)
 	set("ja4", f.JA4)
 	if f.ASN != 0 {
 		v.Set(prefix+"asn", strconv.FormatUint(uint64(f.ASN), 10))
@@ -1547,7 +1555,7 @@ const maxTerm = 512
 // parseTerms reads the filter's terms, each key with prefix.
 func (f *Filter) parseTerms(v url.Values, prefix string) error {
 	get := func(k string) string { return v.Get(prefix + k) }
-	for _, k := range []string{"device", "ip", "domain", "process", "user", "sensor", "ja4"} {
+	for _, k := range []string{"device", "ip", "domain", "process", "user", "sensor", "site", "ja4"} {
 		if len(get(k)) > maxTerm {
 			return fmt.Errorf("%s%s: longer than %d characters", prefix, k, maxTerm)
 		}
@@ -1555,6 +1563,9 @@ func (f *Filter) parseTerms(v url.Values, prefix string) error {
 	var err error
 	f.Device, f.IP, f.Domain = get("device"), get("ip"), get("domain")
 	f.Process, f.User, f.Sensor, f.JA4 = get("process"), get("user"), get("sensor"), get("ja4")
+	if f.Site = get("site"); f.Site != "" && !validSiteTerm(f.Site) {
+		return fmt.Errorf("%ssite: %q is not a site's name", prefix, f.Site)
+	}
 	if f.Process != "" && !strings.Contains(f.Process, "/") {
 		return fmt.Errorf("%sprocess: %q is not device/program", prefix, f.Process)
 	}
@@ -1579,7 +1590,7 @@ func (f *Filter) parseTerms(v url.Values, prefix string) error {
 	}
 	if f.IP != "" {
 		if _, err := netip.ParsePrefix(f.IP); err != nil {
-			if _, aerr := netip.ParseAddr(f.IP); aerr != nil {
+			if _, _, aerr := ParseIPKey(f.IP); aerr != nil {
 				return fmt.Errorf("%sip: %q is not an address or CIDR", prefix, f.IP)
 			}
 		}
@@ -1595,6 +1606,19 @@ func (f *Filter) parseTerms(v url.Values, prefix string) error {
 		}
 	}
 	return nil
+}
+
+// validSiteTerm is a site's name as the store allows it: letters, digits, '.', '-', '_'.
+func validSiteTerm(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func validProto(p string) bool {
