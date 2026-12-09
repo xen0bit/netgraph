@@ -394,7 +394,7 @@ func (s *Store) SetDeviceProfile(ctx context.Context, mac string, p model.Device
 	if s.w == nil {
 		return errors.New("database is open read-only")
 	}
-	m, ok := normMAC(mac)
+	m, ok := deviceKey(mac)
 	if !ok {
 		return fmt.Errorf("%w: MAC %q", ErrInvalid, mac)
 	}
@@ -642,13 +642,13 @@ func (s *Store) DecideLink(ctx context.Context, mac, other, decision string) err
 	if s.w == nil {
 		return errors.New("database is open read-only")
 	}
-	m, ok := normMAC(mac)
+	m, ok := deviceKey(mac)
 	if !ok {
 		return fmt.Errorf("%w: MAC %q", ErrInvalid, mac)
 	}
 	o := ""
 	if decision != LinkUndo {
-		if o, ok = normMAC(other); !ok || o == m {
+		if o, ok = deviceKey(other); !ok || o == m {
 			return fmt.Errorf("%w: the other MAC %q", ErrInvalid, other)
 		}
 	}

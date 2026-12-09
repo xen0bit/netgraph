@@ -13,5 +13,10 @@
   {"text": "-device:3c:22:fb:01:02:03 dir:in", "params": {"not_device": "3c:22:fb:01:02:03", "dir": "in"}},
   {"text": "-process:device:aa:bb:cc:00:00:01/curl", "params": {"not_process": "device:aa:bb:cc:00:00:01/curl"}},
   {"text": "-example.com", "params": {"not_domain": "example.com"}},
-  {"text": "host:example.org dev:tv", "params": {"domain": "example.org", "device": "tv"}}
+  {"text": "host:example.org dev:tv", "params": {"domain": "example.org", "device": "tv"}},
+  {"text": "site:branch", "params": {"site": "branch"}},
+  {"text": "-site:branch device:tv", "params": {"not_site": "branch", "device": "tv"}},
+  {"text": "172.17.0.2@2", "params": {"ip": "172.17.0.2@2"}},
+  {"text": "02:42:ac:11:00:02@2", "params": {"device": "02:42:ac:11:00:02@2"}},
+  {"text": "ip:fd00::5@3", "params": {"ip": "fd00::5@3"}}
 ]

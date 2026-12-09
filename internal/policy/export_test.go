@@ -289,3 +289,21 @@ func TestExportVersion2Precedence(t *testing.T) {
 		t.Fatalf("the deny for api.example.com must precede the broad allow:\n%s", out.Config)
 	}
 }
+
+// An address at another site can't go in one firewall's set: it is left out,
+// and the export says so.
+func TestExportLeavesOutOtherSites(t *testing.T) {
+	p := testPolicy()
+	p.Zones[0].Name = "iot"
+	obs := testObserved()
+	obs.Devices[0].IPs = append(obs.Devices[0].IPs, "10.9.9.9@2")
+	for _, f := range []string{FormatNftables, FormatOpenWrt, FormatOPNsense} {
+		out := export(t, p, f, obs)
+		if strings.Contains(out.Config, "10.9.9.9") {
+			t.Errorf("%s: another site's address reached the output:\n%s", f, out.Config)
+		}
+		if !strings.Contains(strings.Join(out.Warnings, "\n"), "other sites") {
+			t.Errorf("%s: no warning: %v", f, out.Warnings)
+		}
+	}
+}

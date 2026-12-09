@@ -95,7 +95,16 @@ func normDeviceKey(s string) (key, mac string, site int64, ok bool) {
 	if !ok {
 		return "", "", 0, false
 	}
+	if !model.LocallyAdministered(mac) {
+		site = 0 // a vendor's MAC is the same device at every site
+	}
 	return model.ScopedKey(mac, site), mac, site, true
+}
+
+// deviceKey is a device's key from a MAC, or a MAC with its site (MAC@N).
+func deviceKey(s string) (string, bool) {
+	key, _, _, ok := normDeviceKey(s)
+	return key, ok
 }
 
 // siteMACCond is the SQL saying a row's client MAC is this device's: a MAC

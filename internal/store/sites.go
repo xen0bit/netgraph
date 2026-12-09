@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"github.com/xen0bit/netgraph/internal/model"
 )
 
 // DefaultSite is where everything recorded before sites existed lives, and
@@ -16,17 +18,7 @@ import (
 const DefaultSite int64 = 1
 
 // Site is a network a person runs, with its own address space.
-type Site struct {
-	ID       int64          `json:"id"`
-	Name     string         `json:"name"`
-	Prefixes []netip.Prefix `json:"prefixes"`
-	Notes    string         `json:"notes,omitempty"`
-	Created  int64          `json:"created,omitempty"`
-	// Who is there now: sensors (edges included), host agents and clients.
-	Sensors []string `json:"sensors"`
-	Agents  []string `json:"agents"`
-	Clients []string `json:"clients"`
-}
+type Site = model.Site
 
 // SiteMember kinds: what a person can place at a site.
 const (

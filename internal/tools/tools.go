@@ -29,6 +29,7 @@ type Backend interface {
 	DNS(ctx context.Context, f model.Filter) ([]model.DNSQuery, error)
 	Entity(ctx context.Context, id string, f model.Filter) (*model.EntityDetail, error)
 	Sensors(ctx context.Context) ([]model.Sensor, error)
+	Sites(ctx context.Context) ([]model.Site, error)
 	Anomalies(ctx context.Context, f model.Filter) (*model.AnomalyReport, error)
 	Search(ctx context.Context, q string, limit int) ([]model.SearchResult, error)
 	Story(ctx context.Context, id string, f model.Filter) (*model.Story, error)
@@ -61,6 +62,7 @@ type Param struct {
 var windowParams = []Param{
 	{Name: "from", Description: "start of the window: RFC 3339, or relative as -24h. Default: 24 hours ago."},
 	{Name: "to", Description: "end of the window, exclusive: RFC 3339, or relative. Default: now."},
+	{Name: "site", Description: "only what one site's sensors recorded: its name (see sites). Default: every site."},
 }
 
 func withWindow(p ...Param) []Param { return append(p, windowParams...) }
@@ -197,6 +199,10 @@ var List = []Tool{
 		Name: "sensors", Description: "The sensors reporting to this server, when each last reported and what it watches. If a window looks empty, check this first.",
 		run: func(ctx context.Context, b Backend, _ args) (any, error) { return b.Sensors(ctx) },
 	},
+	{
+		Name: "sites", Description: "The sites: networks with their own address space, and who reports from each. Outside the default site, a private address or a made-up MAC carries its site's id (172.17.0.2@2), so the same address at two sites is two things.",
+		run: func(ctx context.Context, b Backend, _ args) (any, error) { return b.Sites(ctx) },
+	},
 }
 
 // Find returns a tool by name.
@@ -317,7 +323,7 @@ func (a args) filter() (model.Filter, error) {
 		return f, errors.New("from must be before to")
 	}
 	q := map[string][]string{}
-	for _, k := range []string{"device", "domain", "ip", "port"} {
+	for _, k := range []string{"device", "domain", "ip", "port", "site"} {
 		if v := a.get(k); v != "" {
 			q[k] = []string{v}
 		}

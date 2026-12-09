@@ -45,7 +45,7 @@ func normEntity(id string) (string, error) {
 		return "", fmt.Errorf("%w: entity %q is not kind:key", ErrInvalid, id)
 	}
 	if kind == model.KindDevice {
-		mac, ok := normMAC(key)
+		mac, ok := deviceKey(key)
 		if !ok {
 			return "", fmt.Errorf("%w: device %q is not a MAC", ErrInvalid, key)
 		}

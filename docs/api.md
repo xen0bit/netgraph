@@ -23,6 +23,7 @@ are unix milliseconds.
 | `process` | a program a host agent named, as `device:MAC/name` |
 | `user`, `session` | a VPN user an edge proved (exact, or a glob), or one session's id |
 | `sensor` | the sensor or edge that recorded it |
+| `site` | the [site](concepts.md#sites) it was recorded at, by name or id. Outside the default site, a private address or a made-up MAC is given with its site: `ip=172.17.0.2@2`; a bare one matches it at every site |
 | `ja4` | the client's TLS fingerprint |
 | `not_<term>` | leaves out what that term matches, for any term above but `from`, `to` and `multicast`: `not_domain=*.apple.com` |
 | `multicast` | `1` to include multicast and broadcast |

@@ -455,7 +455,7 @@ func TestAnomaliesStaleAnsweredWhileRefreshing(t *testing.T) {
 	}
 	waitRuns(t, st, 2)
 	st.anomMu.Lock()
-	sl := st.anomSlots[fmt.Sprintf("%d|%d|%s", fixed.From.UnixMilli(), fixed.To.UnixMilli(), "")]
+	sl := st.anomSlots[fmt.Sprintf("%d|%d||", fixed.From.UnixMilli(), fixed.To.UnixMilli())]
 	st.anomMu.Unlock()
 	if sl == nil || sl.stale {
 		t.Fatalf("the refreshed report was not kept: %+v", sl)

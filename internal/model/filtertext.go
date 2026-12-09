@@ -18,7 +18,7 @@ var filterAliases = map[string]string{"dev": "device", "d": "device", "name": "d
 
 // FilterKeys are the keys the grammar knows, for errors and suggestions.
 var FilterKeys = []string{"device", "type", "owner", "group", "ip", "domain", "port", "proto", "app", "dir", "asn", "cc",
-	"process", "user", "session", "sensor", "ja4", "multicast"}
+	"process", "user", "session", "sensor", "site", "ja4", "multicast"}
 
 func isFilterKey(k string) bool {
 	for _, x := range FilterKeys {
@@ -50,7 +50,13 @@ func ParseFilterText(s string) (Filter, error) {
 		if !ok || !one && !isFilterKey(k) {
 			// A bare word, or an IPv6 address or MAC typed bare.
 			var err error
+			base, site := SplitScopedKey(tok)
 			switch {
+			case site != 0 && strings.Count(base, ":") == 5 && len(base) == 17:
+				// A device with its site: 02:42:ac:11:00:02@2.
+				err = into.setTerm("device", tok)
+			case site != 0 && into.setTerm("ip", tok) == nil:
+				// An address with its site: 172.17.0.2@2.
 			case strings.Count(tok, ":") == 5 && len(tok) == 17:
 				err = into.setTerm("device", tok)
 			case strings.Count(tok, ":") >= 2 && into.setTerm("ip", tok) == nil:
@@ -120,6 +126,8 @@ func (f *Filter) setTerm(k, v string) error {
 		f.Session = g.Session
 	case "sensor":
 		f.Sensor = g.Sensor
+	case "site":
+		f.Site = g.Site
 	case "ja4":
 		f.JA4 = g.JA4
 	}
@@ -209,6 +217,7 @@ func (f Filter) textTerms(prefix string) []string {
 		add("session", strconv.FormatInt(f.Session, 10))
 	}
 	add("sensor", f.Sensor)
+	add("site", f.Site)
 	add("ja4", f.JA4)
 	return parts
 }

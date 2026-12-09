@@ -278,7 +278,11 @@ Checks that need no history:
 Checks that compare with history need a day of it, since everything is new
 to a network just met: until the first sensor has reported for 24 hours the
 report says `learning` and they are skipped. They look back 7 days. The report
-includes `history_ms` and `baseline_ms`, so a UI can say so.
+includes `history_ms` and `baseline_ms`, so a UI can say so. A new
+[site](#sites) learns its own first day too: the devices its first sensor
+finds then are not reported as joining. `site:` keeps a site's findings: those
+whose device or address carries its id, and those about a device that was
+there in the window.
 
 | Kind | Fires when | Severity |
 |---|---|---|
