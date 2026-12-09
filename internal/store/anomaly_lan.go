@@ -118,18 +118,20 @@ func (a *anomalies) arpConflicts(ctx context.Context) error {
 // and resolver the operator did not choose.
 func (a *anomalies) rogueDHCP(ctx context.Context) error {
 	rows, err := a.s.r.QueryContext(ctx, `
-		SELECT json_extract(data, '$.server') AS server, count(*), min(ts), max(ts)
+		SELECT json_extract(data, '$.server') AS server, site_id, count(*), min(ts), max(ts)
 		FROM observations
 		WHERE type = 'dhcp' AND ts >= ? AND ts < ?
 		  AND json_valid(data)
 		  AND json_extract(data, '$.msg') IN ('OFFER', 'ACK')
 		  AND coalesce(json_extract(data, '$.server'), '') != ''
-		GROUP BY server`, a.from, a.to)
+		GROUP BY server, site_id`, a.from, a.to)
 	if err != nil {
 		return err
 	}
 	type server struct {
-		ip          string
+		ip          string // its key at the site it answered at
+		addr        netip.Addr
+		site        int64
 		n           int
 		first, last int64
 	}
@@ -137,9 +139,16 @@ func (a *anomalies) rogueDHCP(ctx context.Context) error {
 	var ids []int64
 	for rows.Next() {
 		var s server
-		if err := rows.Scan(&s.ip, &s.n, &s.first, &s.last); err != nil {
+		var raw string
+		if err := rows.Scan(&raw, &s.site, &s.n, &s.first, &s.last); err != nil {
 			rows.Close()
 			return err
+		}
+		// The data holds the server's address as the packet said it; its key
+		// is the site's that heard it, as a device on that link sent it.
+		s.ip = raw
+		if addr, err := netip.ParseAddr(raw); err == nil {
+			s.addr, s.ip = addr, a.s.nets.addrKey(s.site, addr, true)
 		}
 		ss = append(ss, s)
 		ids = append(ids, a.deviceForIP(ctx, s.ip, a.from, a.to))
@@ -156,7 +165,7 @@ func (a *anomalies) rogueDHCP(ctx context.Context) error {
 		if d != nil && (d.role == "router" || d.role == "sensor") {
 			continue
 		}
-		if ip, err := netip.ParseAddr(s.ip); err == nil && a.s.nets.ownAddress(ip) {
+		if s.addr.IsValid() && a.s.nets.ownAddress(s.site, s.addr) {
 			continue
 		}
 		// A DHCP server visible on the LAN with no device row at all is a

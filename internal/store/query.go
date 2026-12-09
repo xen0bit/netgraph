@@ -34,7 +34,9 @@ func init() {
 		if err != nil {
 			return int64(0), nil
 		}
-		a, err := netip.ParseAddr(as)
+		// A key outside the default site carries its site: a prefix matches
+		// the address at every site.
+		a, _, err := model.ParseIPKey(as)
 		if err != nil {
 			return int64(0), nil
 		}
@@ -232,13 +234,24 @@ func inList(expr string, vals []string) (string, any) {
 	return expr + " IN (SELECT value FROM json_each(?))", string(b)
 }
 
-// ipCond matches column against an address or CIDR.
-func ipCond(col, ip string) (string, any) {
+// ipCond matches column against an address or CIDR. A bare address that's
+// only unique within a site (a private one) matches it at every site, as a
+// prefix does; one with its site ("10.0.0.5@2") matches that site's.
+func (s *Store) ipCond(col, ip string) (string, any) {
 	if strings.Contains(ip, "/") {
 		return "cidr_contains(?, " + col + ") = 1", ip
 	}
-	if a, err := netip.ParseAddr(ip); err == nil {
-		return col + " = ?", a.String()
+	if a, site, err := model.ParseIPKey(ip); err == nil {
+		if site == 0 && inDefaultLocal(a.Unmap()) {
+			if ids := s.otherSites(); len(ids) > 0 {
+				keys := []string{a.String()}
+				for _, id := range ids {
+					keys = append(keys, model.ScopedKey(a.String(), id))
+				}
+				return inList(col, keys)
+			}
+		}
+		return col + " = ?", model.ScopedKey(a.String(), site)
 	}
 	return col + " = ?", ip
 }
@@ -301,8 +314,8 @@ func (s *Store) flowWhere(ctx context.Context, f model.Filter, w *where, cols fl
 		w.add("client_device IN (" + idList(ids) + ")")
 	}
 	if f.IP != "" {
-		c1, a1 := ipCond("client_ip", f.IP)
-		c2, a2 := ipCond("remote_ip", f.IP)
+		c1, a1 := s.ipCond("client_ip", f.IP)
+		c2, a2 := s.ipCond("remote_ip", f.IP)
 		w.add("("+c1+" OR "+c2+")", a1, a2)
 	}
 	switch {
@@ -869,7 +882,7 @@ func (s *Store) destinationsHourly(ctx context.Context, f model.Filter, from, to
 }
 
 func destinationKind(key string) string {
-	if _, err := netip.ParseAddr(key); err == nil {
+	if _, _, err := model.ParseIPKey(key); err == nil {
 		return "ip"
 	}
 	return "name"
@@ -945,8 +958,8 @@ func (s *Store) dnsWhere(ctx context.Context, f model.Filter, from, to int64) (*
 		w.add("(lower(qname) GLOB ? OR id IN (SELECT dns_id FROM dns_answers WHERE lower(data) GLOB ? AND ts >= ? AND ts < ?))", glob(f.Domain), glob(f.Domain), from, to)
 	}
 	if f.IP != "" {
-		c1, a1 := ipCond("client_ip", f.IP)
-		c2, a2 := ipCond("data", f.IP)
+		c1, a1 := s.ipCond("client_ip", f.IP)
+		c2, a2 := s.ipCond("data", f.IP)
 		w.add("("+c1+" OR id IN (SELECT dns_id FROM dns_answers WHERE "+c2+" AND ts >= ? AND ts < ?))", a1, a2, from, to)
 	}
 	if f.Sensor != "" {
@@ -1038,8 +1051,8 @@ func (s *Store) Facts(ctx context.Context, f model.Filter) ([]model.Fact, error)
 		w.add("((a.kind = 'domain' AND lower(a.key) GLOB ?) OR (b.kind = 'domain' AND lower(b.key) GLOB ?))", glob(f.Domain), glob(f.Domain))
 	}
 	if f.IP != "" {
-		c1, a1 := ipCond("a.key", f.IP)
-		c2, a2 := ipCond("b.key", f.IP)
+		c1, a1 := s.ipCond("a.key", f.IP)
+		c2, a2 := s.ipCond("b.key", f.IP)
 		w.add("((a.kind = 'ip' AND "+c1+") OR (b.kind = 'ip' AND "+c2+"))", a1, a2)
 	}
 	return s.queryFactsPage(ctx, w, limit(f, 2000, 100000), offset(f))
@@ -1370,7 +1383,7 @@ func (s *Store) Devices(ctx context.Context, f model.Filter) ([]model.Device, er
 func matchAny(ips []string, filter string) bool {
 	p, perr := netip.ParsePrefix(filter)
 	for _, s := range ips {
-		a, err := netip.ParseAddr(s)
+		a, _, err := model.ParseIPKey(s)
 		if err != nil {
 			continue
 		}

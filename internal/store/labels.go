@@ -47,6 +47,8 @@ func (s *Store) editDevice(ctx context.Context, edit func(*ingester) error) erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g := s.ing
+	// A person names a device by its key: a bare MAC is the default site's.
+	g.site = DefaultSite
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err

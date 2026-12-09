@@ -160,6 +160,7 @@ type ingester struct {
 
 type joinedDevice struct {
 	mac string
+	key string // its key: its MAC, with its site if that's one it made up
 	ip  netip.Addr
 	ts  int64
 }
@@ -392,12 +393,12 @@ func (g *ingester) batch(ctx context.Context, sensor, boot string, events []wire
 func (g *ingester) newDevices(sensor string) []NewDevice {
 	var out []NewDevice
 	for _, j := range g.joined {
-		e := g.row(model.KindDevice, j.mac)
+		e := g.row(model.KindDevice, j.key)
 		if e == nil {
 			continue
 		}
 		d := NewDevice{
-			ID: model.EntityID(model.KindDevice, j.mac), MAC: j.mac, Label: deviceLabel(j.mac, e.label, e.attrs),
+			ID: model.EntityID(model.KindDevice, j.key), MAC: j.mac, Label: deviceLabel(j.mac, e.label, e.attrs),
 			Vendor: e.attrs["vendor"], IP: j.ip, Sensor: sensor, TS: time.UnixMilli(j.ts).UTC(),
 		}
 		if d.Vendor == oui.Randomized {
@@ -525,6 +526,9 @@ func (g *ingester) timeline(ctx context.Context, ts int64, kind string, entityID
 // entity returns the ID of (kind, key), creating it, and records it as seen
 // at ts.
 func (g *ingester) entity(ctx context.Context, kind, key string, ts int64, init func(*entRow)) (int64, error) {
+	if kind == model.KindDevice {
+		key = g.devKey(key)
+	}
 	k := entKey{kind, key}
 	if e, ok := g.entities[k]; ok {
 		if ts > e.lastSeen+entityTouchMS {
@@ -562,7 +566,8 @@ func (g *ingester) entity(ctx context.Context, kind, key string, ts int64, init 
 			if e.label != "" {
 				title = "new device " + e.label
 			}
-			if err := g.timeline(ctx, ts, "device_new", e.id, model.EntityID(kind, key), 0, "", "", title, "entities", strconv.FormatInt(e.id, 10), map[string]string{"mac": key}); err != nil {
+			mac, _ := model.SplitScopedKey(key)
+			if err := g.timeline(ctx, ts, "device_new", e.id, model.EntityID(kind, key), 0, "", "", title, "entities", strconv.FormatInt(e.id, 10), map[string]string{"mac": mac}); err != nil {
 				return 0, err
 			}
 		}
@@ -573,7 +578,31 @@ func (g *ingester) entity(ctx context.Context, kind, key string, ts int64, init 
 	return e.id, nil
 }
 
-func (g *ingester) row(kind, key string) *entRow { return g.entities[entKey{kind, key}] }
+func (g *ingester) row(kind, key string) *entRow {
+	if kind == model.KindDevice {
+		key = g.devKey(key)
+	}
+	return g.entities[entKey{kind, key}]
+}
+
+// devKey is the key of the device sending from mac at the batch's site: a
+// MAC a device made up is unique only within its site (see model.ScopedKey).
+// A key that already names its site is kept.
+func (g *ingester) devKey(mac string) string {
+	if g.site <= DefaultSite || !model.LocallyAdministered(mac) {
+		return mac
+	}
+	if _, site := model.SplitScopedKey(mac); site != 0 {
+		return mac
+	}
+	return model.ScopedKey(mac, g.site)
+}
+
+// addrKey is the key of an address seen at the batch's site; onLink says a
+// MAC on the site's own link sent it (see localNets.scope).
+func (g *ingester) addrKey(a netip.Addr, onLink bool) string {
+	return g.s.nets.addrKey(max(g.site, DefaultSite), a, onLink)
+}
 
 // setLabel sets an entity's label if pri beats the current label's source.
 // While a user label (SetDeviceLabel) is set, the automatic label is kept
@@ -639,9 +668,10 @@ func (g *ingester) device(ctx context.Context, mac string, ts int64) (int64, err
 	})
 }
 
-func (g *ingester) ipEntity(ctx context.Context, ip netip.Addr, ts int64) (int64, error) {
-	return g.entity(ctx, model.KindIP, ip.String(), ts, func(e *entRow) {
-		if g.s.nets.isLocal(ip) {
+// ipEntity is the address entity of key, the key of ip (addrKey).
+func (g *ingester) ipEntity(ctx context.Context, key string, ip netip.Addr, ts int64) (int64, error) {
+	return g.entity(ctx, model.KindIP, key, ts, func(e *entRow) {
+		if g.s.nets.isLocal(max(g.site, DefaultSite), ip) || inDefaultLocal(ip.Unmap()) {
 			e.attrs["local"] = "1"
 		}
 	})
@@ -795,7 +825,7 @@ func (g *ingester) hello(ctx context.Context, sid int64, sensor string, ts int64
 		return err
 	}
 	g.site = site
-	g.s.nets.addHello(sensor, h)
+	g.s.nets.addHello(sensor, site, h)
 	for _, ifc := range h.Interfaces {
 		if ifc.MAC == "" {
 			continue
@@ -830,15 +860,17 @@ func (g *ingester) hasIP(ctx context.Context, mac string, ip netip.Addr, ts, unt
 		// The router announces its own addresses in its hello; it is
 		// infrastructure, not a device joining.
 		if source != "sensor" && e.attrs["role"] != "router" {
-			g.joined = append(g.joined, joinedDevice{mac: mac, ip: ip, ts: ts})
+			g.joined = append(g.joined, joinedDevice{mac: mac, key: g.devKey(mac), ip: ip, ts: ts})
 		}
 	}
-	ipID, err := g.ipEntity(ctx, ip, ts)
+	// A device on the site's link holds the address: it's this site's.
+	key := g.addrKey(ip, true)
+	ipID, err := g.ipEntity(ctx, key, ip, ts)
 	if err != nil {
 		return err
 	}
-	if b, ok := g.bindings[ip.String()]; !ok || b.ts <= ts {
-		g.bindings[ip.String()] = binding{device: dev, ts: ts}
+	if b, ok := g.bindings[key]; !ok || b.ts <= ts {
+		g.bindings[key] = binding{device: dev, ts: ts}
 	}
 	return g.fact(ctx, model.RelHasIP, dev, ipID, ts, until, source, nil)
 }
@@ -847,25 +879,34 @@ func (g *ingester) hasIP(ctx context.Context, mac string, ip netip.Addr, ts, unt
 // it if known, else by the latest binding. A sensor's own MAC on someone
 // else's address is the router forwarding, not evidence, so that falls back
 // to the binding too.
-func (g *ingester) deviceFor(ctx context.Context, ip netip.Addr, mac string, ts int64) (int64, string, error) {
+//
+// It also returns the address's key: a MAC on the site's own link makes it
+// this site's, and without one it may be another site's (localNets.scope).
+func (g *ingester) deviceFor(ctx context.Context, ip netip.Addr, mac string, ts int64) (int64, string, string, error) {
 	if ip.IsUnspecified() && mac != "" && !isGroupMAC(mac) {
 		// 0.0.0.0: a host before DHCP has given it an address.
 		id, err := g.device(ctx, mac, ts)
-		return id, mac, err
+		return id, mac, ip.String(), err
 	}
-	if !ip.IsValid() || !g.s.nets.isLocal(ip) {
-		return 0, "", nil
+	site := max(g.site, DefaultSite)
+	onLink := mac != "" && !isGroupMAC(mac) && !g.s.nets.forwarded(site, normMACOr(mac), ip)
+	if !ip.IsValid() {
+		return 0, "", "", nil
 	}
-	if mac != "" && !isGroupMAC(mac) && !g.s.nets.forwarded(normMACOr(mac), ip) {
+	key := g.addrKey(ip, onLink)
+	if !g.s.nets.isLocal(site, ip) {
+		return 0, "", key, nil
+	}
+	if onLink {
 		if err := g.hasIP(ctx, mac, ip, ts, ts, "traffic"); err != nil {
-			return 0, "", err
+			return 0, "", "", err
 		}
-		return g.row(model.KindDevice, mac).id, mac, nil
+		return g.row(model.KindDevice, mac).id, mac, key, nil
 	}
-	if b, ok := g.bindings[ip.String()]; ok {
-		return b.device, "", nil
+	if b, ok := g.bindings[key]; ok {
+		return b.device, "", key, nil
 	}
-	return 0, "", nil
+	return 0, "", key, nil
 }
 
 // normMACOr is normMAC for a lookup: the canonical form, or s unchanged.
@@ -888,7 +929,7 @@ func (g *ingester) observation(ctx context.Context, sid, ts int64, typ string, d
 	}
 	ipStr := ""
 	if ip.IsValid() {
-		ipStr = ip.String()
+		ipStr = g.addrKey(ip, device != 0)
 	}
 	var id int64
 	err = g.tx.QueryRowContext(ctx, `INSERT INTO observations (sensor_id, ts, type, device, ip, data, site_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`, sid, ts, typ, device, ipStr, string(b), g.site).Scan(&id)
@@ -901,7 +942,7 @@ func (g *ingester) observation(ctx context.Context, sid, ts int64, typ string, d
 	}
 	related := ""
 	if ip.IsValid() {
-		related = model.EntityID(model.KindIP, ip.String())
+		related = model.EntityID(model.KindIP, ipStr)
 	}
 	title := typ
 	if ipStr != "" {
@@ -962,7 +1003,8 @@ func flowKey(sensor, boot string, id uint64) string {
 func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot string, f *wire.Flow) error {
 	key := flowKey(sensor, boot, f.ID)
 	nets := g.s.nets
-	srcLocal, dstLocal := nets.isLocal(f.Src) || f.Src.IsUnspecified(), nets.isLocal(f.Dst)
+	site := max(g.site, DefaultSite)
+	srcLocal, dstLocal := nets.isLocal(site, f.Src) || f.Src.IsUnspecified(), nets.isLocal(site, f.Dst)
 	client, cport, cmac := f.Src, f.SrcPort, f.SrcMAC
 	remote, rport := f.Dst, f.DstPort
 	dir := "external"
@@ -988,23 +1030,29 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 		f.BytesOut, f.BytesIn = f.BytesIn, f.BytesOut
 		f.PktsOut, f.PktsIn = f.PktsIn, f.PktsOut
 	}
-	multicast := isGroupAddr(remote) || nets.isBroadcast(remote)
+	multicast := isGroupAddr(remote) || nets.isBroadcast(site, remote)
 	start, end, first := ms(f.Start), ms(f.End), ms(f.FirstSeen)
 	if end < start || end-start > 24*3600*1000 {
 		return nil // a sensor cannot legitimately report a day-long interval record
 	}
 
-	dev, devMAC, err := g.deviceFor(ctx, client, cmac, end)
+	dev, devMAC, clientKey, err := g.deviceFor(ctx, client, cmac, end)
 	if err != nil {
 		return err
 	}
+	// The remote end's key: a MAC on the site's link sent it only if it's ours.
+	rmac := f.DstMAC
+	if inbound {
+		rmac = f.SrcMAC
+	}
+	remoteKey := g.addrKey(remote, dir == "local" && rmac != "" && !isGroupMAC(rmac) && !nets.forwarded(site, normMACOr(rmac), remote))
 	if dir == "local" && !multicast {
 		// Both ends are ours: the responder's MAC identifies it too.
-		if _, _, err := g.deviceFor(ctx, remote, f.DstMAC, end); err != nil {
+		if _, _, remoteKey, err = g.deviceFor(ctx, remote, f.DstMAC, end); err != nil {
 			return err
 		}
 	}
-	remoteID, err := g.ipEntity(ctx, remote, end)
+	remoteID, err := g.ipEntity(ctx, remoteKey, remote, end)
 	if err != nil {
 		return err
 	}
@@ -1019,8 +1067,8 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 	qname, seen := g.flowName[key]
 	if !seen {
 		// An inbound connection's remote end was never looked up by us.
-		if !g.s.nets.isLocal(remote) && !multicast && !inbound {
-			qname = g.lookupName(remote.String(), client.String(), first, f.SNI, f.HTTPHost)
+		if !g.s.nets.isLocal(site, remote) && !multicast && !inbound {
+			qname = g.lookupName(remoteKey, clientKey, first, f.SNI, f.HTTPHost)
 		}
 		g.flowName[key] = qname
 	}
@@ -1040,7 +1088,7 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sid, key, f.Proto, f.Src.String(), f.SrcPort, f.Dst.String(), f.DstPort, first, start, end,
 		f.BytesOut, f.BytesIn, f.PktsOut, f.PktsIn, f.TCPFlags, boolInt(f.Final), f.EndReason, f.App, f.SNI, f.ALPN, f.JA4, f.HTTPHost, f.UserAgent,
-		qname, client.String(), cport, devMAC, dev, remote.String(), rport, dir, boolInt(multicast), vpnSession, g.site); err != nil {
+		qname, clientKey, cport, devMAC, dev, remoteKey, rport, dir, boolInt(multicast), vpnSession, g.site); err != nil {
 		return err
 	}
 	if _, err := g.tx.ExecContext(ctx, `INSERT INTO connections (
@@ -1069,7 +1117,7 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 			qname = CASE WHEN excluded.qname != '' THEN excluded.qname ELSE qname END,
 			bytes_out = bytes_out + excluded.bytes_out, bytes_in = bytes_in + excluded.bytes_in,
 			pkts_out = pkts_out + excluded.pkts_out, pkts_in = pkts_in + excluded.pkts_in`,
-		key, sid, f.Proto, client.String(), cport, devMAC, dev, remote.String(), rport, dir, boolInt(multicast),
+		key, sid, f.Proto, clientKey, cport, devMAC, dev, remoteKey, rport, dir, boolInt(multicast),
 		first, end, boolInt(f.Final), f.EndReason, f.App, f.SNI, f.ALPN, f.JA4, f.HTTPHost, f.UserAgent, qname,
 		f.BytesOut, f.BytesIn, f.PktsOut, f.PktsIn, rasn, rcc, f.RTTServerUS, f.RTTClientUS, f.Retrans, vpnSession, g.site); err != nil {
 		return err
@@ -1080,12 +1128,12 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 	}
 	flowTitle := firstNonEmpty(name, remote.String())
 	if !seen {
-		if err := g.timeline(ctx, first, "flow_open", dev, devKey, remoteID, model.EntityID(model.KindIP, remote.String()), "", "opened "+flowTitle, "connections", key, map[string]string{"direction": dir}); err != nil {
+		if err := g.timeline(ctx, first, "flow_open", dev, devKey, remoteID, model.EntityID(model.KindIP, remoteKey), "", "opened "+flowTitle, "connections", key, map[string]string{"direction": dir}); err != nil {
 			return err
 		}
 	}
 	if f.Final {
-		if err := g.timeline(ctx, end, "flow_close", dev, devKey, remoteID, model.EntityID(model.KindIP, remote.String()), "", "closed "+flowTitle, "connections", key+":close", map[string]string{"direction": dir, "reason": f.EndReason}); err != nil {
+		if err := g.timeline(ctx, end, "flow_close", dev, devKey, remoteID, model.EntityID(model.KindIP, remoteKey), "", "closed "+flowTitle, "connections", key+":close", map[string]string{"direction": dir, "reason": f.EndReason}); err != nil {
 			return err
 		}
 	}
@@ -1094,16 +1142,16 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 	// server, which is the remote end unless the connection came in; the
 	// fingerprint and user agent describe the initiator, which is the
 	// device unless it came in.
-	server := remote
+	server, serverKey := remote, remoteKey
 	if inbound {
-		server = client
+		server, serverKey = client, clientKey
 	}
-	if !multicast && (inbound || !g.s.nets.isLocal(remote)) {
+	if !multicast && (inbound || !g.s.nets.isLocal(site, remote)) {
 		for src, host := range map[string]string{"sni": f.SNI, "http": f.HTTPHost} {
 			if host == "" {
 				continue
 			}
-			ipID, err := g.ipEntity(ctx, server, end)
+			ipID, err := g.ipEntity(ctx, serverKey, server, end)
 			if err != nil {
 				return err
 			}
@@ -1118,7 +1166,7 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 	}
 	initiator := dev
 	if inbound {
-		if initiator, err = g.ipEntity(ctx, remote, end); err != nil {
+		if initiator, err = g.ipEntity(ctx, remoteKey, remote, end); err != nil {
 			return err
 		}
 	}
@@ -1149,7 +1197,7 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 	if inbound {
 		sport = cport
 	}
-	g.addTraffic(trafficKey{site: g.site, flowKey: key, device: dev, client: client.String(), remote: remote.String(), port: int(sport), proto: int(f.Proto), name: name, app: f.App, multicast: multicast, dir: dir},
+	g.addTraffic(trafficKey{site: g.site, flowKey: key, device: dev, client: clientKey, remote: remoteKey, port: int(sport), proto: int(f.Proto), name: name, app: f.App, multicast: multicast, dir: dir},
 		start, end, first, int64(f.BytesOut), int64(f.BytesIn), rasn, rcc)
 	if start == first || f.Final {
 		detail := fmt.Sprintf("%s → %s %s", client, firstNonEmpty(name, remote.String()), portProto(int(rport), f.Proto))
@@ -1167,7 +1215,7 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 // EnrichASN) while no ASN table is loaded. Each network seen becomes an
 // asn entity named after its organisation.
 func (g *ingester) network(ctx context.Context, remote netip.Addr, here bool, ts int64) (any, string, error) {
-	if here || g.s.nets.isLocal(remote) {
+	if here || g.s.nets.isLocal(max(g.site, DefaultSite), remote) {
 		return int64(0), "", nil
 	}
 	db := g.s.cfg.ASN()
@@ -1277,7 +1325,7 @@ func (g *ingester) addAnswer(data string, a answerRef) {
 }
 
 func (g *ingester) dns(ctx context.Context, sid, ts int64, d *wire.DNS) error {
-	dev, _, err := g.deviceFor(ctx, d.Client, d.ClientMAC, ts)
+	dev, _, clientKey, err := g.deviceFor(ctx, d.Client, d.ClientMAC, ts)
 	if err != nil {
 		return err
 	}
@@ -1297,10 +1345,10 @@ func (g *ingester) dns(ctx context.Context, sid, ts int64, d *wire.DNS) error {
 	var id int64
 	if err := g.tx.QueryRowContext(ctx, `INSERT INTO dns (sensor_id, ts, client_ip, client_device, server_ip, proto, qname, qtype, rcode, latency_ms, answers, blocked_by, site_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-		sid, ts, d.Client.String(), dev, server, d.Proto, d.QName, d.QType, d.RCode, latency, string(answers), clip(d.BlockedBy, 300), g.site).Scan(&id); err != nil {
+		sid, ts, clientKey, dev, server, d.Proto, d.QName, d.QType, d.RCode, latency, string(answers), clip(d.BlockedBy, 300), g.site).Scan(&id); err != nil {
 		return err
 	}
-	g.dnsAgg[dnsKey{bucket: hourOf(ts), site: g.site, device: dev, client: d.Client.String(), qname: d.QName, qtype: d.QType, rcode: d.RCode}]++
+	g.dnsAgg[dnsKey{bucket: hourOf(ts), site: g.site, device: dev, client: clientKey, qname: d.QName, qtype: d.QType, rcode: d.RCode}]++
 	if d.QName == "" {
 		return nil
 	}
@@ -1318,8 +1366,16 @@ func (g *ingester) dns(ctx context.Context, sid, ts int64, d *wire.DNS) error {
 	for _, a := range d.Answers {
 		ttl := min(a.TTL, maxDNSTTL)
 		expires := ts + int64(ttl)*1000
+		// An address answer is kept as the key connections to it will have: a
+		// private one (split-horizon DNS) is the site's that asked.
+		data, ip := a.Data, netip.Addr{}
+		if a.Type == "A" || a.Type == "AAAA" || a.Type == "HTTPS" || a.Type == "SVCB" {
+			if p, err := netip.ParseAddr(a.Data); err == nil {
+				ip, data = p, g.addrKey(p, false)
+			}
+		}
 		if _, err := g.tx.ExecContext(ctx, `INSERT INTO dns_answers (dns_id, ts, expires, client_ip, qname, name, type, data, ttl) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, ts, expires, d.Client.String(), d.QName, a.Name, a.Type, a.Data, ttl); err != nil {
+			id, ts, expires, clientKey, d.QName, a.Name, a.Type, data, ttl); err != nil {
 			return err
 		}
 		switch a.Type {
@@ -1339,12 +1395,11 @@ func (g *ingester) dns(ctx context.Context, sid, ts int64, d *wire.DNS) error {
 				return err
 			}
 		case "A", "AAAA", "HTTPS", "SVCB":
-			ip, err := netip.ParseAddr(a.Data)
-			if err != nil {
+			if !ip.IsValid() {
 				continue
 			}
-			g.addAnswer(ip.String(), answerRef{client: d.Client.String(), qname: d.QName, ts: ts, expires: expires})
-			ipID, err := g.ipEntity(ctx, ip, ts)
+			g.addAnswer(data, answerRef{client: clientKey, qname: d.QName, ts: ts, expires: expires})
+			ipID, err := g.ipEntity(ctx, data, ip, ts)
 			if err != nil {
 				return err
 			}
@@ -1464,7 +1519,7 @@ func (g *ingester) dhcp(ctx context.Context, sid, ts int64, d *wire.DHCP) error 
 
 // reporter finds the device that sent an identity announcement.
 func (g *ingester) reporter(ctx context.Context, ip netip.Addr, mac string, ts int64) (int64, string, error) {
-	dev, devMAC, err := g.deviceFor(ctx, ip, mac, ts)
+	dev, devMAC, _, err := g.deviceFor(ctx, ip, mac, ts)
 	if err != nil || dev == 0 {
 		return dev, devMAC, err
 	}
@@ -1494,7 +1549,7 @@ func (g *ingester) mdns(ctx context.Context, sid, ts int64, m *wire.MDNS) error 
 		if len(h.Addrs) > 0 && !slices.Contains(h.Addrs, m.IP) {
 			dev, mac = 0, ""
 			for _, a := range h.Addrs {
-				if b, ok := g.bindings[a.String()]; ok {
+				if b, ok := g.bindings[g.addrKey(a, true)]; ok {
 					if mac, err = g.macOf(ctx, b.device); err != nil {
 						return err
 					}

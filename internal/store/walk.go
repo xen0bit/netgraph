@@ -209,8 +209,8 @@ func (s *Store) WalkFacts(ctx context.Context, f model.Filter, yield func(model.
 		w.add("((a.kind = 'domain' AND lower(a.key) GLOB ?) OR (b.kind = 'domain' AND lower(b.key) GLOB ?))", glob(f.Domain), glob(f.Domain))
 	}
 	if f.IP != "" {
-		c1, a1 := ipCond("a.key", f.IP)
-		c2, a2 := ipCond("b.key", f.IP)
+		c1, a1 := s.ipCond("a.key", f.IP)
+		c2, a2 := s.ipCond("b.key", f.IP)
 		w.add("((a.kind = 'ip' AND "+c1+") OR (b.kind = 'ip' AND "+c2+"))", a1, a2)
 	}
 	rows, err := s.r.QueryContext(ctx, `SELECT f.rel, a.kind, a.key, a.label, a.attrs, b.kind, b.key, b.label, f.first_seen, f.last_seen, f.count, f.source, f.attrs

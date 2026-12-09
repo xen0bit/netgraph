@@ -141,7 +141,8 @@ type Store struct {
 
 	// sitesGen is bumped whenever a site or an assignment changes, so what
 	// caches who is where knows to look again.
-	sitesGen atomic.Uint64
+	sitesGen    atomic.Uint64
+	siteIDCache atomic.Pointer[siteIDCacheEntry]
 }
 
 // dsn opens path in WAL mode; queryOnly refuses writes. A backup source is
