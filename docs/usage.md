@@ -135,7 +135,8 @@ Add `-o json` or `-o csv` to any `query` for scripts.
 
 `graph` options: `-collapse` (default on; fold addresses into the names
 they were reached by), `-sites` (default on; one node per registrable
-domain), `-processes` (default on; the programs a [host agent](agent.md)
+domain, "Group by domain" on the map: not a [site](concepts.md#sites) in the
+network sense), `-processes` (default on; the programs a [host agent](agent.md)
 named, between a device and what they connected to), `-networks` (default on; with an ASN table, one node per network
 for clients from outside and unnamed destinations), `-anomalies` (default
 on; outline what medium and high anomalies are about), `-top N` (each device's busiest N destinations, `-1` for all; the
@@ -197,7 +198,8 @@ zone is reported as *unknown*, never blocked.
 The first rule that matches decides. `from` and `to` follow who opened the
 connection, so an inbound connection is *from* the remote end *to* the
 device's zone. A device here is selected by `zone:NAME` (or `zone:any`); the
-remote end by `site:`, `domain:`, `ip:` (address or prefix), `asn:`,
+remote end by `site:` (a registrable domain, unlike the filter box's `site:`),
+`domain:`, `ip:` (address or prefix), `asn:`,
 `country:`, a bare glob, or its zone when it is a device here too. `any`
 matches either.
 

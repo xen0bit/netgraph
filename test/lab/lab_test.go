@@ -130,6 +130,8 @@ func TestLab(t *testing.T) {
 		}
 		checkWebUI(t, devtools, "http://server:8443", readToken, shots, []string{"lab-laptop", "hold.lab.test"})
 	})
+	// Last: it adds a second site to what the others checked.
+	t.Run("sites", func(t *testing.T) { checkSites(t, c, whole, pcap) })
 }
 
 // readSteps reads the laptop's "<unix ms> <step>" log.
