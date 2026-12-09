@@ -188,6 +188,7 @@ func New(cfg Config) *Server {
 	read("/api/v1/reel/markers", s.reelMarkers)
 	slow("/api/v1/summary", false, s.summary)
 	slow("/api/v1/devices", false, s.devices)
+	slow("/api/v1/assets", false, func(w http.ResponseWriter, r *http.Request) { answer(s, w, r, s.cfg.Store.Assets) })
 	read("/api/v1/flows", s.flows)
 	slow("/api/v1/processes", false, func(w http.ResponseWriter, r *http.Request) { answer(s, w, r, s.cfg.Store.Programs) })
 	read("/api/v1/connections", s.connections)

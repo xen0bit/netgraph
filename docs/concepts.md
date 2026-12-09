@@ -461,6 +461,24 @@ restarted) isn't matched and counts twice. Ends are compared as keys, so
 across sites an address must be placed at its own site, by evidence or by a
 site's prefixes, for both copies to agree on it.
 
+## Assets
+
+An asset is one real thing, as far as evidence goes, put together when it's
+asked for and never stored. It starts from a device and adds:
+
+- the private MACs a person said are it (a suggestion adds nothing until
+  it's answered);
+- the host agent whose sockets matched its connections, both ends and the
+  protocol, while they were open (an agent behind NAT matches nothing and
+  joins no asset);
+- the sensor it is, for a router whose interface a sensor reports;
+- the machine whose roles report under that agent's or sensor's name, and
+  the VPN identity that machine connects as (`<name>@client`).
+
+Its coverage says how netgraph sees it: `network` (a sensor recorded its
+traffic), `dns`, `agent` and `vpn`. A laptop with its vendor's MAC lists
+every site it was at.
+
 ## Other sources
 
 NetFlow, sFlow, DNS logs and lease files become the same events a sensor sends, under their own

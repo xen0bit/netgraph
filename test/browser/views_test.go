@@ -33,6 +33,7 @@ func TestEveryViewDraws(t *testing.T) {
 		"/wireless":           `!!document.querySelector("#t-wifi")`,
 		"/wireless/airspace":  `!!document.querySelector("#airspace-body, .empty")`,
 		"/fleet/agents":       `!!document.querySelector("#t-agents")`,
+		"/devices/assets":     `document.querySelectorAll("#t-assets tbody tr[data-i]").length > 0`,
 		"/nonsense/somewhere": `document.querySelector("main h1")?.textContent === "Home"`,
 	}
 	for v, ready := range views {
