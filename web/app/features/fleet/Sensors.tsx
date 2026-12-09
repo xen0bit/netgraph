@@ -9,7 +9,7 @@ import { go, setQuery } from "../../core/route";
 import { useApi } from "../../core/useApi";
 import { Badge, type Tone } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
-import { Callout } from "../../ui/Card";
+import { Callout, Card } from "../../ui/Card";
 import { type Column, DataTable } from "../../ui/DataTable";
 import { confirm } from "../../ui/Dialog";
 import { Drawer } from "../../ui/Drawer";
@@ -118,7 +118,82 @@ export function Sensors() {
         )}
       </div>
       <DataTable name="sensors" rows={r.data} columns={sensorCols} loading={r.loading} empty="No sensor has reported." onOpen={(s) => setQuery({ open: `sensor:${s.name}` })} />
+      <Links sensors={(r.data ?? []).filter((s) => !builtIn(s)).map((s) => s.name)} />
     </>
+  );
+}
+
+interface Link {
+  a: string;
+  b: string;
+  created: number;
+}
+
+// Links: two sensors that see the same path (a router and the edge behind
+// it, both ends of a tunnel). A connection both record is kept once, as the
+// copy that saw the device's MAC. Nothing is merged without one.
+function Links({ sensors }: { sensors: string[] }) {
+  const r = useApi<Link[]>("links");
+  const [a, setA] = useState("");
+  const [b, setB] = useState("");
+  const [state, link] = useAction(async () => {
+    await api.put("links", { a, b });
+    r.reload();
+    return `${a} and ${b}: one copy of what both see, from now on.`;
+  });
+  const unlink = async (l: Link) => {
+    await api.del("links", {}, { a: l.a, b: l.b });
+    r.reload();
+  };
+  const links = r.data ?? [];
+  if (!can("operator") && !links.length) return null;
+  return (
+    <Card title="Sensors that see the same path">
+      <p class="muted">
+        A connection both sensors record counts once: the copy that saw the device's MAC, else the one at the device's site. It changes what's recorded from now on, never before.
+      </p>
+      <ul class="saved-list" data-links>
+        {links.map((l) => (
+          <li key={`${l.a}|${l.b}`} class="row">
+            <span class="grow">
+              <b>{l.a}</b> and <b>{l.b}</b> <span class="muted">since {stamp(l.created)}</span>
+            </span>
+            {can("operator") && (
+              <Button size="sm" variant="ghost" data-unlink={`${l.a}|${l.b}`} onClick={() => void unlink(l)}>
+                Unlink
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {can("operator") && sensors.length > 1 && (
+        <form data-link-form class="row" onSubmit={(e) => (e.preventDefault(), void link())}>
+          <select name="a" class="input" aria-label="One sensor" required value={a} onChange={(e) => setA(e.currentTarget.value)}>
+            <option value="">A sensor…</option>
+            {sensors.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+          <span>and</span>
+          <select name="b" class="input" aria-label="The other sensor" required value={b} onChange={(e) => setB(e.currentTarget.value)}>
+            <option value="">another…</option>
+            {sensors
+              .filter((n) => n !== a)
+              .map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+          </select>
+          <Button type="submit" size="sm" variant="primary" disabled={state.pending}>
+            See the same path
+          </Button>
+          <Said state={state} id="link-said" />
+        </form>
+      )}
+    </Card>
   );
 }
 

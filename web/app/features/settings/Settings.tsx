@@ -35,6 +35,7 @@ const auditWords: Record<string, string> = {
   "PUT map/pins": "Moved map nodes", "PUT policies/{id}": "Changed a policy", "PUT profiles/{id}": "Changed a profile", "PUT sensors/{name}/config": "Changed a sensor's settings",
   "DELETE sensors/{name}": "Forgot a sensor", "DELETE agents/{name}": "Forgot a host agent", "DELETE edges/{id}": "Forgot an edge",
   "POST clients/{name}/enrollment": "Made a machine's link", "PUT clients/{name}": "Changed a machine's roles", "DELETE clients/{name}": "Forgot a machine",
+  "PUT links": "Linked two sensors", "DELETE links": "Unlinked two sensors",
   "PUT clients/{name}/vpn": "Connected a machine's VPN", "DELETE clients/{name}/vpn": "Disconnected a machine's VPN", "PUT edges/{id}/config": "Signed an edge's listeners",
   "POST edges/{id}/enrollment": "Enrolled an edge", "POST vpn/sessions/{id}/disconnect": "Disconnected a VPN session", "PUT vpn/users/{name}": "Changed a VPN user", "DELETE vpn/users/{name}": "Deleted a VPN user",
 };
