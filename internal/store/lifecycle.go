@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/xen0bit/netgraph/internal/archive"
@@ -55,9 +56,12 @@ func (s *Store) ForgetDeviceWithOptions(ctx context.Context, mac string, opts Fo
 	}
 	notFound := err
 	// Outside the ingest lock: rewriting a long archive takes a while, and ingest needn't wait.
-	m, _ := normMAC(mac)
+	match, err := s.archiveMatch(ctx, mac)
+	if err != nil {
+		return res, err
+	}
 	var archErr error
-	res.Archived, archErr = s.eraseFromArchive(ctx, func(d archive.Dir) (int64, error) { return d.Forget(m, opts.DryRun) })
+	res.Archived, archErr = s.eraseFromArchive(ctx, func(d archive.Dir) (int64, error) { return d.Forget(match, opts.DryRun) })
 	if archErr != nil {
 		return res, archErr
 	}
@@ -67,9 +71,45 @@ func (s *Store) ForgetDeviceWithOptions(ctx context.Context, mac string, opts Fo
 	return res, nil
 }
 
+// archiveMatch says which archived rows are a device's: see archive.Match.
+func (s *Store) archiveMatch(ctx context.Context, device string) (archive.Match, error) {
+	key, m, site, ok := normDeviceKey(device)
+	if !ok {
+		return archive.Match{}, fmt.Errorf("%w: device %q", ErrInvalid, device)
+	}
+	match := archive.Match{Device: key, MAC: m, Site: archive.DefaultSite, AnySite: !model.LocallyAdministered(m)}
+	if site > DefaultSite {
+		if err := s.r.QueryRowContext(ctx, `SELECT name FROM sites WHERE id = ?`, site).Scan(&match.Site); err != nil {
+			return match, err
+		}
+	}
+	return match, nil
+}
+
+// normDeviceKey normalises a device's key as someone typed it: a MAC, or a
+// MAC with its site ("02:42:ac:11:00:02@2"). It returns the key, the MAC and
+// the site (0 for none).
+func normDeviceKey(s string) (key, mac string, site int64, ok bool) {
+	base, site := model.SplitScopedKey(strings.TrimSpace(s))
+	mac, ok = normMAC(base)
+	if !ok {
+		return "", "", 0, false
+	}
+	return model.ScopedKey(mac, site), mac, site, true
+}
+
+// siteMACCond is the SQL saying a row's client MAC is this device's: a MAC
+// a device made up is only its at its own site, a vendor's anywhere.
+func siteMACCond(mac string, site int64) (string, []any) {
+	if !model.LocallyAdministered(mac) {
+		return "client_mac = ?", []any{mac}
+	}
+	return "(client_mac = ? AND site_id = ?)", []any{mac, max(site, DefaultSite)}
+}
+
 func (s *Store) forgetInDatabase(ctx context.Context, mac string, opts ForgetOptions) (ForgetResult, error) {
 	res := ForgetResult{Device: mac, DryRun: opts.DryRun}
-	m, ok := normMAC(mac)
+	key, m, site, ok := normDeviceKey(mac)
 	if !ok {
 		return res, fmt.Errorf("%w: MAC %q", ErrInvalid, mac)
 	}
@@ -84,9 +124,9 @@ func (s *Store) forgetInDatabase(ctx context.Context, mac string, opts ForgetOpt
 	}
 	defer tx.Rollback()
 	var id int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM entities WHERE kind = ? AND key = ?`, model.KindDevice, m).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM entities WHERE kind = ? AND key = ?`, model.KindDevice, key).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return res, fmt.Errorf("%w: device %s", ErrNotFound, m)
+			return res, fmt.Errorf("%w: device %s", ErrNotFound, key)
 		}
 		return res, err
 	}
@@ -123,8 +163,11 @@ func (s *Store) forgetInDatabase(ctx context.Context, mac string, opts ForgetOpt
 		n, _ := r.RowsAffected()
 		return n
 	}
-	res.Flows = count(`DELETE FROM flows WHERE client_device = ? OR client_mac = ?`, id, m)
-	res.Connections = count(`DELETE FROM connections WHERE client_device = ? OR client_mac = ?`, id, m)
+	// A row sent from its MAC is its even where the device wasn't known; at its
+	// own site only, for a MAC another site's device can hold too.
+	macCond, macArgs := siteMACCond(m, site)
+	res.Flows = count(`DELETE FROM flows WHERE client_device = ? OR `+macCond, append([]any{id}, macArgs...)...)
+	res.Connections = count(`DELETE FROM connections WHERE client_device = ? OR `+macCond, append([]any{id}, macArgs...)...)
 	res.DNS = count(`DELETE FROM dns WHERE client_device = ?`, id)
 	// dns_answers has no device column; remove answers whose lookup rows
 	// were just deleted (or were already orphaned by an earlier purge).
@@ -136,7 +179,7 @@ func (s *Store) forgetInDatabase(ctx context.Context, mac string, opts ForgetOpt
 		count(`DELETE FROM dns_hourly WHERE client_device = ?`, id)
 	res.Handshakes = count(`DELETE FROM wifi_handshakes WHERE bssid = ? OR sta = ?`, m, m)
 	res.Groups = count(`DELETE FROM wifi_group_keys WHERE bssid = ? OR sta = ?`, m, m)
-	devID := model.EntityID(model.KindDevice, m)
+	devID := model.EntityID(model.KindDevice, key)
 	res.Mutes = count(`DELETE FROM anomaly_mutes WHERE device = ?`, devID)
 	count(`DELETE FROM findings WHERE device = ? OR instr(lower(entity), ?) > 0 OR instr(lower(summary), ?) > 0 OR instr(lower(evidence), ?) > 0 OR instr(lower(note), ?) > 0`, devID, m, m, m, m)
 	count(`DELETE FROM audit_log WHERE instr(lower(target), ?) > 0`, m)

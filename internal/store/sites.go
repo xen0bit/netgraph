@@ -327,3 +327,22 @@ func (s *Store) sitesChangedLocked(context.Context) {
 	s.sitesGen.Add(1)
 	s.invalidateAnomalies()
 }
+
+// siteNames maps site ids to names, for rows that carry an id.
+func (s *Store) siteNames(ctx context.Context) (map[int64]string, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT id, name FROM sites`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}

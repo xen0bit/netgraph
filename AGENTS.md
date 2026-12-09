@@ -129,7 +129,8 @@ that are easy to break.
   can't name a chain, a table or a command.
 - **The archive follows erasure.** `internal/archive` holds what retention would delete, and
   `db forget` and `db purge` rewrite it, finding it from the database (`archive_location`). Retention
-  only deletes what's safely in a file. Its rows carry no database ids, as those rows will be gone.
+  only deletes what's safely in a file. Its rows carry no database ids, as those rows will be gone:
+  a row's site goes in as its name, and only outside the default.
 - **Every table has an erasure decision** in `tableErasure`
   (`internal/store/erasure_tables_test.go`): a new one fails that test until
   it's added to `db forget`, `db purge` and the disk guard as it needs.

@@ -148,13 +148,13 @@ func TestForget(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A dry run counts and changes nothing.
-	if n, err := d.Forget("aa", true); err != nil || n != 2 {
+	if n, err := d.Forget(Match{Device: "aa", MAC: "aa"}, true); err != nil || n != 2 {
 		t.Errorf("%d, %v", n, err)
 	}
 	if got := readAll(t, d, Query{}); len(got) != 3 {
 		t.Errorf("a dry run changed things: %+v", got)
 	}
-	if n, err := d.Forget("aa", false); err != nil || n != 2 {
+	if n, err := d.Forget(Match{Device: "aa", MAC: "aa"}, false); err != nil || n != 2 {
 		t.Errorf("%d, %v", n, err)
 	}
 	got := readAll(t, d, Query{})
@@ -229,12 +229,37 @@ func TestTrimTakesOldestFirst(t *testing.T) {
 	}
 }
 
+// A made-up MAC is a device only within its site: forgetting it at one site
+// leaves another site's rows from the same MAC, which are another device's.
+func TestForgetBySite(t *testing.T) {
+	d := Dir{Path: t.TempDir()}
+	t1 := day1.Add(time.Hour).UnixMilli()
+	if _, err := d.WriteDay("conn", day1, rows(
+		Row{TimeKey: t1, MACKey: "02:42:ac:11:00:02"},
+		Row{TimeKey: t1, MACKey: "02:42:ac:11:00:02", SiteKey: "branch", DeviceKey: "02:42:ac:11:00:02@2"},
+		Row{TimeKey: t1, MACKey: "3c:22:fb:00:00:64"},
+		Row{TimeKey: t1, MACKey: "3c:22:fb:00:00:64", SiteKey: "branch"},
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := d.Forget(Match{Device: "02:42:ac:11:00:02", MAC: "02:42:ac:11:00:02", Site: DefaultSite}, false); err != nil || n != 1 {
+		t.Errorf("the default site's container: %d, %v", n, err)
+	}
+	if n, err := d.Forget(Match{Device: "02:42:ac:11:00:02@2", MAC: "02:42:ac:11:00:02", Site: "branch"}, false); err != nil || n != 1 {
+		t.Errorf("branch's container: %d, %v", n, err)
+	}
+	// A vendor's MAC is one device wherever it roams.
+	if n, err := d.Forget(Match{Device: "3c:22:fb:00:00:64", MAC: "3c:22:fb:00:00:64", AnySite: true}, false); err != nil || n != 2 {
+		t.Errorf("a roaming laptop: %d, %v", n, err)
+	}
+}
+
 func TestMissingArchiveIsEmpty(t *testing.T) {
 	d := Dir{Path: filepath.Join(t.TempDir(), "never-made")}
 	if files, err := d.List(); err != nil || files != nil {
 		t.Errorf("%v, %v", files, err)
 	}
-	if n, err := d.Forget("aa", false); err != nil || n != 0 {
+	if n, err := d.Forget(Match{Device: "aa", MAC: "aa"}, false); err != nil || n != 0 {
 		t.Errorf("%d, %v", n, err)
 	}
 }
