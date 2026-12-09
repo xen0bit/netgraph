@@ -176,6 +176,9 @@ func (s *Store) forgetInDatabase(ctx context.Context, mac string, opts ForgetOpt
 	// own site only, for a MAC another site's device can hold too.
 	macCond, macArgs := siteMACCond(m, site)
 	res.Flows = count(`DELETE FROM flows WHERE client_device = ? OR `+macCond, append([]any{id}, macArgs...)...)
+	// Which copies of its connections linked sensors saw.
+	count(`DELETE FROM link_copies WHERE ends IN (SELECT l.ends FROM link_copies l JOIN connections c ON c.flow_key = l.flow_key WHERE c.client_device = ? OR `+
+		strings.ReplaceAll(macCond, "client_mac", "c.client_mac")+`)`, append([]any{id}, macArgs...)...)
 	res.Connections = count(`DELETE FROM connections WHERE client_device = ? OR `+macCond, append([]any{id}, macArgs...)...)
 	res.DNS = count(`DELETE FROM dns WHERE client_device = ?`, id)
 	// dns_answers has no device column; remove answers whose lookup rows
@@ -304,6 +307,7 @@ func (s *Store) purgeInDatabase(ctx context.Context, before time.Time, opts Purg
 	}
 	r.Flows = count(`DELETE FROM flows WHERE t_end < ?`, cut)
 	r.Connections = count(`DELETE FROM connections WHERE last_seen < ?`, cut)
+	count(`DELETE FROM link_copies WHERE first_seen < ?`, cut)
 	r.DNS = count(`DELETE FROM dns WHERE ts < ?`, cut)
 	r.Answers = count(`DELETE FROM dns_answers WHERE expires < ? OR ts < ?`, cut, cut)
 	r.Observations = count(`DELETE FROM observations WHERE ts < ?`, cut)

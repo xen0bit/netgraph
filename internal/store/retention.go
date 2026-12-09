@@ -67,6 +67,8 @@ func (s *Store) Retain(ctx context.Context) (RetentionResult, error) {
 		// its GTK for as long as it runs, so these follow the rollups too.
 		{&r.Handshakes, `DELETE FROM wifi_group_keys WHERE rowid IN (SELECT rowid FROM wifi_group_keys WHERE ts < ? LIMIT 5000)`, roll, true},
 		{&r.Mutes, `DELETE FROM anomaly_mutes WHERE until < ?`, now.UnixMilli(), true},
+		// Which copy of a linked connection is kept matters while its sensors still send it.
+		{&r.Flows, `DELETE FROM link_copies WHERE flow_key IN (SELECT flow_key FROM link_copies WHERE first_seen < ? LIMIT 5000)`, ms(now.Add(-linkCopyTTL)), true},
 		// Closed findings follow the rollups their evidence came from; open ones stay
 		// until someone or a quiet week closes them.
 		{&r.Audit, `DELETE FROM audit_log WHERE ts < ?`, roll, true},

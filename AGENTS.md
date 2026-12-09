@@ -163,6 +163,12 @@ that are easy to break.
   the same key, so never compare one with a bare address: parse it (`model.ParseIPKey`). A row's
   site is the one its sensor was at when it was ingested: reassigning never rewrites history. Only
   a person places a reporter at a site; its `-site` is a suggestion and never creates one.
+- **A second copy is hidden only on a link a person made** (`internal/store/links.go`,
+  `docs/concepts.md#links`). Two records are one connection only between linked sensors, with
+  the same protocol and ends and first seen within `linkSkew`; the copy kept is fixed by
+  `linkRank` (it saw the client's MAC, then it's at the client's site, then the lower sensor id),
+  never by which arrived first. A copy that isn't kept leaves nothing behind but its names, added
+  to the kept one; one it displaces is taken out whole, minutes included.
 - **Correlation is by evidence.** Devices are found by the MAC that sent
   the packets. mDNS records go to the device holding their address, not
   the sender. DNS names prefer the lookup the connection's own SNI/Host

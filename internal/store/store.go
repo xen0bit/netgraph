@@ -143,6 +143,8 @@ type Store struct {
 	// caches who is where knows to look again.
 	sitesGen    atomic.Uint64
 	siteIDCache atomic.Pointer[siteIDCacheEntry]
+	// links is which sensors a person linked, by name (links.go).
+	links atomic.Pointer[map[string][]string]
 }
 
 // dsn opens path in WAL mode; queryOnly refuses writes. A backup source is
@@ -218,6 +220,10 @@ func Open(path string, cfg Config) (*Store, error) {
 		s.Close()
 		return nil, err
 	}
+	if err := s.loadLinks(context.Background()); err != nil {
+		s.Close()
+		return nil, err
+	}
 	s.ing = newIngester(s)
 	if err := s.ing.warm(context.Background()); err != nil {
 		s.Close()
@@ -259,6 +265,10 @@ func OpenReadOnly(path string, cfg Config) (*Store, error) {
 		return nil, fmt.Errorf("%s: database schema is version %d, newer than this binary's %d (upgrade netgraph)", path, v, want)
 	}
 	if err := s.loadSensors(context.Background()); err != nil {
+		r.Close()
+		return nil, err
+	}
+	if err := s.loadLinks(context.Background()); err != nil {
 		r.Close()
 		return nil, err
 	}

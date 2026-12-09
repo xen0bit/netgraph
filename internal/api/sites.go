@@ -100,3 +100,40 @@ func (s *Server) assignSite(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+func (s *Server) registerLinkRoutes() {
+	s.mux.Handle("GET /api/v1/links", s.require(RoleViewer, s.listLinks))
+	s.mux.Handle("PUT /api/v1/links", s.require(RoleOperator, s.changeLink))
+	s.mux.Handle("DELETE /api/v1/links", s.require(RoleOperator, s.changeLink))
+}
+
+func (s *Server) listLinks(w http.ResponseWriter, r *http.Request) {
+	out, err := s.cfg.Store.Links(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, out)
+}
+
+// changeLink links two sensors (PUT) or unlinks them (DELETE): {a, b}.
+func (s *Server) changeLink(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		A string `json:"a"`
+		B string `json:"b"`
+	}
+	if !jsonBody(w, r, 4<<10, &body) {
+		return
+	}
+	var err error
+	if r.Method == http.MethodDelete {
+		err = s.cfg.Store.DeleteLink(r.Context(), body.A, body.B)
+	} else {
+		err = s.cfg.Store.PutLink(r.Context(), body.A, body.B)
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

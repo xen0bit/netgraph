@@ -438,13 +438,36 @@ counts as a retransmit; packets arriving out of order look the same, so that ove
 little. None of this measures speed, and the delay to a slow site reads like a slow line,
 so a verdict says what the numbers look like, and only compares with a week of history.
 
+## Links
+
+Two sensors that see the same path (a router and the edge behind it, both
+ends of a site-to-site tunnel, NetFlow from a router another sensor also
+captures) record one connection twice. A person can say so: linked sensors
+keep one copy. Two records are one connection when they have the same
+protocol and the same two ends, in either order (each sensor may call a
+different end the client), and were first seen within two minutes of each
+other.
+
+The copy kept is the one that knows most, whichever arrived first: the one
+that saw the client's MAC, so it knows the device; then one recorded at the
+client's own [site](#sites); then the lower sensor id. A name only the other
+copy saw (an SNI, a fingerprint) is added to it. The other copy isn't stored,
+or if it arrived first, it's taken out (its records, hours, minutes and
+timeline) when the better one arrives; so `sensor:` doesn't find it either.
+
+Without a link, nothing is merged: two copies are never assumed to be one.
+A connection one sensor started seeing much later than the other (it
+restarted) isn't matched and counts twice. Ends are compared as keys, so
+across sites an address must be placed at its own site, by evidence or by a
+site's prefixes, for both copies to agree on it.
+
 ## Other sources
 
 NetFlow, sFlow, DNS logs and lease files become the same events a sensor sends, under their own
 sensor name, so they need nothing special elsewhere. They carry less: no MAC says which
 device an address is unless a lease or a sensor has said so. If a sensor and NetFlow watch
 the same traffic, it's counted twice: they're separate records of it, so use one for any
-given path. sFlow's volumes are estimates, scaled up from samples.
+given path, or [link them](#links). sFlow's volumes are estimates, scaled up from samples.
 
 A sensor's conntrack records are flows too, and a connection's real direction is known from the
 table's original tuple. `-conntrack offloaded` only reports what's left the CPU, counted from

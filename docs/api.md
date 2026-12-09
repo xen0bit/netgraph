@@ -152,6 +152,8 @@ are unix milliseconds.
 | `GET /api/v1/sites` | `[{id, name, prefixes, notes, sensors, agents, clients}]`: the networks a person runs and who is at each now. Site `1`, `default`, holds everything no one placed. Viewer |
 | `POST /api/v1/sites`, `PUT /api/v1/sites/{id}` | creates or changes a site: `{name, prefixes, notes}`. A name is 1 to 64 letters, digits, `.`, `-` or `_`; at most 64 prefixes. Renaming changes no key. `{id}`, or `400`. Operator |
 | `DELETE /api/v1/sites/{id}` | deletes a site no one is at or placed at; never the default. `204`, `400` or `404`. Operator |
+| `GET /api/v1/links` | `[{a, b, created}]`: the pairs of sensors a person says see the same path. Viewer |
+| `PUT /api/v1/links`, `DELETE /api/v1/links` | `{a, b}` links two sensors, by name, whether or not they've reported, or unlinks them. A connection both record is kept once from then on ([links](concepts.md#links)). `204`, `400` or `404`. Operator |
 | `PUT /api/v1/sites/assign` | `{kind, name, site}` places a `sensor`, `agent` or `client` (whose roles report under its name) at a site by name, whether or not it has reported yet; `"site": ""` removes the assignment. It beats the machine's own `-site` suggestion. What it records from then on is recorded there. `204`, `400` or `404`. Operator |
 | `GET /api/v1/sensors/{name}/config` | what's been asked of this name alone, `%2A` for all sensors: `{log_level, rdns, active_timeout_s, flush_s}`. Viewer |
 | `PUT /api/v1/sensors/{name}/config` | replaces it; `{}` clears it. `204`, or `400`. Operator |

@@ -251,6 +251,7 @@ func New(cfg Config) *Server {
 	s.registerEdgeRoutes()
 	s.registerClientRoutes()
 	s.registerSiteRoutes()
+	s.registerLinkRoutes()
 	s.registerLocalRoutes()
 	s.registerOnboardRoutes()
 	s.mux.Handle("POST /api/v1/ask", s.require(RoleViewer, s.ask))

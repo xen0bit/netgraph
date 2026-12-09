@@ -1081,6 +1081,19 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 		return err
 	}
 
+	// On a link a person made, one copy of a connection is kept (links.go).
+	var displaced string
+	if len(g.s.linkedTo(sensor)) > 0 {
+		ends := linkEnds(f.Proto, clientKey, cport, remoteKey, rport)
+		kept, other, err := g.linkCopy(ctx, sensor, sid, key, ends, first, linkRank(devMAC != "", keyAtSite(clientKey, site), sid))
+		if err != nil {
+			return err
+		}
+		if !kept {
+			return g.mergeRecord(ctx, other, f.App, f.SNI, f.ALPN, f.JA4, f.HTTPHost, f.UserAgent, qname, vpnSession)
+		}
+		displaced = other
+	}
 	if _, err := g.tx.ExecContext(ctx, `INSERT INTO flows (
 		sensor_id, flow_key, proto, src_ip, src_port, dst_ip, dst_port, first_seen, t_start, t_end,
 		bytes_out, bytes_in, pkts_out, pkts_in, tcp_flags, final, end_reason, app, sni, alpn, ja4, http_host, user_agent,
@@ -1121,6 +1134,11 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 		first, end, boolInt(f.Final), f.EndReason, f.App, f.SNI, f.ALPN, f.JA4, f.HTTPHost, f.UserAgent, qname,
 		f.BytesOut, f.BytesIn, f.PktsOut, f.PktsIn, rasn, rcc, f.RTTServerUS, f.RTTClientUS, f.Retrans, vpnSession, g.site); err != nil {
 		return err
+	}
+	if displaced != "" {
+		if err := g.dropCopy(ctx, displaced, key); err != nil {
+			return err
+		}
 	}
 	devKey, err := g.deviceKey(ctx, dev)
 	if err != nil {

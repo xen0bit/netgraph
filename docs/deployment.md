@@ -862,7 +862,9 @@ are local. Sequence numbers, boot IDs and flow IDs are scoped per sensor, so
 two sensors can record the same flow ID without colliding; the `sensors`
 query and the web UI's Sensors tab show each one's version, interfaces and
 counters. Two sensors that see the same packets (say on both sides of a
-bridge) record them twice, so capture each segment once.
+bridge, or a router and the edge behind it) record them twice: capture each
+segment once, or link the two in Fleet → Sensors so each connection is kept
+once ([links](concepts.md#links)).
 
 ### Sites
 
