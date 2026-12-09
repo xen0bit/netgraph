@@ -14,6 +14,7 @@ import { Field } from "../../ui/Field";
 import { QR } from "../../ui/QR";
 import { Said } from "../../ui/Said";
 import { useAction } from "../../ui/action";
+import { loadSites, sites } from "../../core/sites";
 import { useFleetLive } from "./live";
 import { type Client, clientState, type Dist, onboardURL, roleName, roles } from "./model";
 
@@ -190,10 +191,12 @@ export function Onboarding({ r, picked }: { r: Issued; picked: string[] }) {
 function AddMachine({ onDone, existing }: { onDone: () => void; existing: Client[] }) {
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<string[]>(["sensor"]);
+  const [site, setSite] = useState("");
   const [issued, setIssued] = useState<Issued | null>(null);
   const [state, issue] = useAction(async () => {
-    setIssued(await api.post<Issued>(`clients/${encodeURIComponent(name.trim())}/enrollment`, { roles: picked }));
+    setIssued(await api.post<Issued>(`clients/${encodeURIComponent(name.trim())}/enrollment`, { roles: picked, ...(site ? { site } : {}) }));
   });
+  useEffect(() => void loadSites(), []);
   const here = issued ? existing.find((c) => c.name === issued.client) : undefined;
   const arrived = !!here?.last_seen;
   useEffect(() => setIssued(null), []);
@@ -221,6 +224,22 @@ function AddMachine({ onDone, existing }: { onDone: () => void; existing: Client
               </label>
             ))}
           </fieldset>
+          {sites.value.length > 1 && (
+            <Field label="Site" hint="The network it's on: its private addresses are kept apart from another site's.">
+              {(id, d) => (
+                <select id={id} name="site" class="input" aria-describedby={d} value={site} onChange={(e) => setSite(e.currentTarget.value)}>
+                  <option value="">default</option>
+                  {sites.value
+                    .filter((s) => s.id !== 1)
+                    .map((s) => (
+                      <option key={s.id} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
+              )}
+            </Field>
+          )}
           <div class="row">
             <Button type="submit" variant="primary" disabled={state.pending}>
               Make its link

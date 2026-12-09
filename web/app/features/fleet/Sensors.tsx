@@ -14,6 +14,7 @@ import { type Column, DataTable } from "../../ui/DataTable";
 import { confirm } from "../../ui/Dialog";
 import { Drawer } from "../../ui/Drawer";
 import { Said } from "../../ui/Said";
+import { Sub } from "../cells";
 import { useAction } from "../../ui/action";
 import { toast } from "../../ui/Toast";
 
@@ -25,6 +26,8 @@ interface SensorSettings {
 }
 export interface Sensor {
   name: string;
+  site?: string;
+  site_hint?: string;
   status?: string;
   version?: string;
   upgrade_to?: string;
@@ -44,6 +47,8 @@ export interface Sensor {
 }
 export interface Agent {
   name: string;
+  site?: string;
+  site_hint?: string;
   host?: string;
   os?: string;
   arch?: string;
@@ -74,9 +79,19 @@ function SensorStatus({ s }: { s: Sensor }) {
 }
 
 const n = (v?: number) => v ?? "";
+// SiteCell is where a person placed it, and the site it asked for when that's another one.
+function SiteCell({ r }: { r: { site?: string; site_hint?: string } }) {
+  return (
+    <>
+      {r.site || "default"}
+      {r.site_hint && <Sub>asks for {r.site_hint}</Sub>}
+    </>
+  );
+}
 const sensorCols: Column<Sensor>[] = [
   { label: "Sensor", cell: (s) => <b>{s.name}</b>, sort: (s) => s.name },
   { label: "Status", cell: (s) => <SensorStatus s={s} />, sort: (s) => s.status },
+  { label: "Site", cell: (s) => <SiteCell r={s} />, sort: (s) => s.site, term: (s) => `site:${s.site || "default"}` },
   { label: "Version", cell: (s) => s.version, sort: (s) => s.version },
   { label: "Interfaces", cell: (s) => (s.interfaces ?? []).join(", "), sort: (s) => (s.interfaces ?? []).join(" ") },
   { label: "First seen", cell: (s) => stamp(s.first_seen), sort: (s) => s.first_seen },
@@ -110,6 +125,7 @@ export function Sensors() {
 const agentCols: Column<Agent>[] = [
   { label: "Agent", cell: (a) => <b>{a.name}</b>, sort: (a) => a.name },
   { label: "Host", cell: (a) => a.host, sort: (a) => a.host },
+  { label: "Site", cell: (a) => <SiteCell r={a} />, sort: (a) => a.site },
   { label: "Platform", cell: (a) => [a.os, a.arch].filter(Boolean).join("/"), sort: (a) => a.os },
   { label: "Version", cell: (a) => (<>{a.version}{a.upgrade_to && <> <Badge tone="info">Upgrade</Badge></>}</>), sort: (a) => a.version },
   { label: "Enforces", cell: (a) => ((a.capabilities ?? []).includes("enforce") ? "yes" : "no"), sort: (a) => (a.capabilities ?? []).includes("enforce") ? 1 : 0 },

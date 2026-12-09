@@ -41,10 +41,11 @@ export interface TableProps<R> {
 }
 
 // addrKey sorts addresses by their numbers: 10.0.0.9 before 10.0.0.10.
+// An address at another site (10.0.0.9@2) sorts by its numbers, then its site.
 export function addrKey(ip: string | undefined | null): string {
   if (!ip) return "";
-  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip);
-  if (v4) return `4${v4.slice(1).map((o) => o.padStart(3, "0")).join(".")}`;
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)(@\d+)?$/.exec(ip);
+  if (v4) return `4${v4.slice(1, 5).map((o) => o.padStart(3, "0")).join(".")}${v4[5] ?? ""}`;
   return `6${String(ip).toLowerCase()}`;
 }
 

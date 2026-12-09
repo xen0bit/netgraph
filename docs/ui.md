@@ -54,6 +54,12 @@ web/app/
 - **What's open** beside a view is in the link too (`open=`): a device or a
   name (`device:…`, `domain:…`), a finding (`finding:N`), an incident
   (`incident:N`), a VPN session (`vpn:N`), a sensor or an agent.
+- **Sites** (`core/sites.ts`). The window bar's switcher, shown once there are
+  two sites, only edits the filter's `site:` term, so a link holds it and Back
+  undoes it; there's no per-site map or route. A key outside the default site
+  (`172.17.0.2@2`) is drawn with its site's name (`172.17.0.2 · branch`) by
+  `showKey` and `hostPort`, while terms keep the key. Fleet → Sites adds and
+  edits sites and places sensors, agents and machines at one.
 - **Live.** `core/live.ts` holds one stream of the server's live events while
   anything listens: Live moves the window on `ingest`, the Pulse lists them,
   and Fleet and VPN pages ask again on `fleet` (a machine checked in, an edge

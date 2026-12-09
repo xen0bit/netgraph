@@ -16,6 +16,7 @@ import { MachinePage } from "./fleet/Machine";
 import { EdgePage, Edges } from "./fleet/Edges";
 import { ListenerEditor } from "./fleet/Listeners";
 import { Agents, Sensors } from "./fleet/Sensors";
+import { Sites } from "./fleet/Sites";
 import { AllListeners } from "./vpn/AllListeners";
 import { Sessions } from "./vpn/Sessions";
 import { Users } from "./vpn/Users";
@@ -30,7 +31,7 @@ import { Anomalies, Inbox, Incidents, Insights } from "./findings/Findings";
 export const built: Record<string, Views> = {
   map: { "": MapView },
   home: { "": Home },
-  fleet: { "": Machines, edges: Edges, sensors: Sensors, agents: Agents },
+  fleet: { "": Machines, edges: Edges, sensors: Sensors, agents: Agents, sites: Sites },
   vpn: { "": () => <Sessions />, users: Users, listeners: AllListeners },
   rules: { "": Builder, saved: Saved, blocklists: Blocklists, profiles: Profiles, decisions: Decisions, dns: DNSRules },
   findings: { "": Inbox, anomalies: Anomalies, incidents: Incidents, insights: Insights },

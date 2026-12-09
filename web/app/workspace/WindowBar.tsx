@@ -3,7 +3,8 @@
 import { useEffect } from "preact/hooks";
 import { clock, pad2, parseSpan } from "../core/format";
 import { loadRange, range } from "../core/range";
-import { recording, refresh, setLive, stopLive, setSpan, setWindow, shift, win, zoomOut } from "../core/workspace";
+import { loadSites, sites, siteTerm, withSite } from "../core/sites";
+import { filter, recording, refresh, setFilter, setLive, stopLive, setSpan, setWindow, shift, win, zoomOut } from "../core/workspace";
 import { startRecorder, stopRecorder } from "../features/recorder/state";
 import { Button, IconButton } from "../ui/Button";
 
@@ -16,7 +17,10 @@ const toLocal = (ms: number) => {
 
 export function WindowBar() {
   const w = win.value;
-  useEffect(() => void loadRange(), []);
+  useEffect(() => {
+    void loadRange();
+    void loadSites();
+  }, []);
   const first = range.value?.first_ms;
   const more = ["30d", "90d"].find((v) => parseSpan(v) === w.span) ?? (first && w.live && Math.abs(w.span - (Date.now() - first)) < 60_000 ? "all" : "");
   const setFrom = (v: string) => {
@@ -60,6 +64,27 @@ export function WindowBar() {
         Recorder
       </Button>
       {!w.live && <IconButton icon="refresh" label="Refresh (r)" id="refresh" onClick={refresh} />}
+      <SiteSwitcher />
     </div>
+  );
+}
+
+// SiteSwitcher keeps the views to one site by editing the filter's site:
+// term, so a link holds it and Back undoes it. With one site there's nothing to switch.
+function SiteSwitcher() {
+  const list = sites.value;
+  const at = siteTerm(filter.value);
+  if (list.length < 2 && !at) return null;
+  const known = list.some((s) => s.name === at);
+  return (
+    <select id="site" aria-label="Site" class={at ? "on" : undefined} value={at} onChange={(e) => setFilter(withSite(filter.peek(), e.currentTarget.value))}>
+      <option value="">Every site</option>
+      {list.map((s) => (
+        <option key={s.id} value={s.name}>
+          {s.name}
+        </option>
+      ))}
+      {at && !known && <option value={at}>{at}</option>}
+    </select>
   );
 }

@@ -1,6 +1,7 @@
 // Pieces of cells more than one table draws.
 import type { ComponentChildren } from "preact";
 import { dirs } from "../core/filters";
+import { siteName, splitKey } from "../core/sites";
 import { Badge } from "../ui/Badge";
 
 export const Sub = ({ children, mono, title }: { children: ComponentChildren; mono?: boolean; title?: string }) => (
@@ -18,8 +19,13 @@ export function DirBadge({ d }: { d: string }) {
   );
 }
 
-// hostPort is an address and port as they are written: [v6]:port.
-export const hostPort = (ip: string, port?: number) => (String(ip).includes(":") ? `[${ip}]` : ip) + (port ? `:${port}` : "");
+// hostPort is an address and port as they are written: [v6]:port, and the
+// site after them when the address is another site's.
+export function hostPort(ip: string, port?: number): string {
+  const [base, site] = splitKey(String(ip));
+  const hp = (base.includes(":") ? `[${base}]` : base) + (port ? `:${port}` : "");
+  return site ? `${hp} · ${siteName(site)}` : hp;
+}
 
 export const asName = (n: number, org?: string) => `AS${n}${org ? ` ${org}` : ""}`;
 

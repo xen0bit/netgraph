@@ -122,6 +122,7 @@ export const areas: Area[] = [
       { id: "edges", label: "Edges", classic: "edges" },
       { id: "sensors", label: "Sensors", classic: "sensors" },
       { id: "agents", label: "Agents", classic: "agents" },
+      { id: "sites", label: "Sites" },
     ],
   },
   { id: "settings", label: "Settings", icon: "settings", group: "end", subs: [{ id: "", label: "Settings", classic: "settings" }] },
