@@ -400,8 +400,10 @@ func (g *ingester) sensorID(ctx context.Context, name string, now int64) (int64,
 		return id, nil
 	}
 	var id int64
-	err := g.tx.QueryRowContext(ctx, `INSERT INTO sensors (name, first_seen, last_seen) VALUES (?, ?, ?)
-		ON CONFLICT (name) DO UPDATE SET last_seen = excluded.last_seen, forgotten = 0 RETURNING id`, name, now, now).Scan(&id)
+	// A new sensor starts where a person placed it (or its client): its first
+	// batch is recorded there. Its suggestion arrives with its hello.
+	err := g.tx.QueryRowContext(ctx, `INSERT INTO sensors (name, first_seen, last_seen, site_id) VALUES (?1, ?3, ?3, `+siteOf(SiteSensor)+`)
+		ON CONFLICT (name) DO UPDATE SET last_seen = excluded.last_seen, forgotten = 0 RETURNING id`, name, "", now).Scan(&id)
 	if err == nil {
 		g.sensors[name] = id
 	}
@@ -751,6 +753,9 @@ func (g *ingester) trim() {
 func (g *ingester) hello(ctx context.Context, sid int64, sensor string, ts int64, h *wire.Hello) error {
 	b, _ := json.Marshal(h)
 	if _, err := g.tx.ExecContext(ctx, `UPDATE sensors SET hello = ?, version = ? WHERE id = ?`, string(b), h.Version, sid); err != nil {
+		return err
+	}
+	if err := placeReporter(ctx, g.tx, SiteSensor, sensor, h.Site); err != nil {
 		return err
 	}
 	g.s.nets.addHello(sensor, h)

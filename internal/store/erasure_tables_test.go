@@ -61,6 +61,8 @@ var tableErasure = map[string]string{
 	"nebula_ca":         "configuration: forget and purge leave it. The server's Nebula CA, which signs managed clients' Nebula certificates; never archived",
 	"vpn_revoked":       "configuration: forget and purge leave it. Serials of managed clients' certificates taken back before they ran out, with the client's name, until they would have; never archived",
 	"server_settings":   "configuration: forget and purge leave it. What the server itself runs: its sensor's interfaces, its DNS server; never archived, and a custom DNS upstream is never returned",
+	"sites":             "configuration: forget and purge leave it. The networks a person runs, their names and prefixes; rows outside the default carry a site's id, so one that recorded anything is never deleted",
+	"site_assignments":  "configuration: forget and purge leave it. Which site a person placed a sensor, agent or client at, by name",
 	"client_vpn_creds":  "configuration: forget and purge leave it; forgetting the client deletes its row. A machine's VPN credential: a verifier, or a random secret made for it",
 }
 

@@ -864,6 +864,22 @@ query and the web UI's Sensors tab show each one's version, interfaces and
 counters. Two sensors that see the same packets (say on both sides of a
 bridge) record them twice, so capture each segment once.
 
+### Sites
+
+A site is a network you run with its own address space: home, an office, a
+Docker host. Two Docker hosts both number containers in 172.17.0.0/16, and two
+homes may both use 192.168.1.0/24; placing their sensors at different sites
+keeps them apart. Everything starts at the `default` site.
+
+Create sites under **Fleet → Sites** (or `POST /api/v1/sites`) and place each
+sensor, host agent or enrolled machine at one. A machine's owner can suggest
+its site with `-site branch` (or `$NETGRAPH_SITE`) on `netgraph-sensor` and
+`netgraph-agent`. The server decides: a person's placement wins, and a
+suggestion naming no site is only shown, never creates one. You can place a
+sensor before it first reports, so its first batch is already recorded there.
+What a sensor records is recorded at the site it was at then: moving it later
+leaves its history where it was.
+
 ## Securing it
 
 - Always set `NETGRAPH_TOKEN`. Without it (`-no-auth`) anyone who can reach

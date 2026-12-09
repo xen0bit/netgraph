@@ -80,9 +80,19 @@ func (s *Server) issueClientEnrollment(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Roles []string `json:"roles"`
+		Site  string   `json:"site"`
 	}
 	if !jsonBody(w, r, 4096, &body) {
 		return
+	}
+	var site int64
+	if body.Site != "" {
+		st, err := s.cfg.Store.SiteByName(r.Context(), body.Site)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		site = st.ID
 	}
 	tok, err := newSecret()
 	if err != nil {
@@ -92,6 +102,12 @@ func (s *Server) issueClientEnrollment(w http.ResponseWriter, r *http.Request) {
 	if err := s.cfg.Store.IssueClientEnrollment(r.Context(), name, body.Roles, hashSecret(tok)); err != nil {
 		s.fail(w, err)
 		return
+	}
+	if site != 0 {
+		if err := s.cfg.Store.AssignSite(r.Context(), store.SiteClient, name, site); err != nil {
+			s.fail(w, err)
+			return
+		}
 	}
 	out := map[string]any{"client": name, "token": tok, "expires": time.Now().Add(store.EnrollTTL).UnixMilli()}
 	// The one-time onboarding URL: the same token, as a link that installs.

@@ -90,6 +90,7 @@ func run(args []string) error {
 	server := fs.String("server", envOr("NETGRAPH_SERVER", ""), "netgraph server URL, or - for JSON lines on stdout; $NETGRAPH_SERVER")
 	tokenFile := fs.String("token-file", "", "file holding the ingest token (default $NETGRAPH_TOKEN)")
 	name := fs.String("name", envOr("NETGRAPH_SENSOR_NAME", hostname()), "sensor name reported to the server")
+	site := fs.String("site", envOr("NETGRAPH_SITE", ""), "the site this sensor is at, as a suggestion: a person's assignment on the server wins, and an unknown name is only shown; $NETGRAPH_SITE")
 	caFile := fs.String("ca-file", "", "PEM CA bundle to verify the server's certificate")
 	insecure := fs.Bool("insecure-skip-verify", false, "do not verify the server's TLS certificate")
 	promisc := fs.Bool("promisc", false, "put interfaces in promiscuous mode (SPAN/mirror ports)")
@@ -221,6 +222,7 @@ func run(args []string) error {
 		h := wire.Hello{
 			Name: *name, Version: buildinfo.Version, OS: runtime.GOOS, Arch: runtime.GOARCH,
 			Interfaces: sensor.InterfaceInfo(liveNames), ActiveTimeout: settings.activeTimeout(),
+			Site: *site,
 		}
 		if *remoteConfig && shipperWanted(*server) {
 			c := settings.inEffect()
