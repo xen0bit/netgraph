@@ -138,7 +138,12 @@ type ingester struct {
 	answers  map[string][]answerRef // address -> recent answers naming it
 	bindings map[string]binding     // local address -> device
 	sensors  map[string]int64
-	flowName map[string]string // flow_key -> correlated qname, for the flow's later records
+	// sensorSite is each sensor's site, valid while sitesGen matches the
+	// store's; site is the batch's: every row it records is recorded there.
+	sensorSite map[string]int64
+	sitesGen   uint64
+	site       int64
+	flowName   map[string]string // flow_key -> correlated qname, for the flow's later records
 	// device entity ID -> "device:MAC", for the rail. newIngester resets it
 	// whenever an erasure may have reused an ID.
 	deviceKeys map[int64]string
@@ -209,6 +214,7 @@ type binding struct {
 // minuteKey is a row of traffic_minute: a trafficKey without the connection.
 type minuteKey struct {
 	bucket, device int64
+	site           int64
 	client, remote string
 	port, proto    int
 	name, app, dir string
@@ -217,6 +223,7 @@ type minuteKey struct {
 
 type trafficKey struct {
 	bucket      int64
+	site        int64
 	flowKey     string
 	device      int64
 	client      string
@@ -236,6 +243,7 @@ type trafficAgg struct {
 
 type dnsKey struct {
 	bucket       int64
+	site         int64
 	device       int64
 	client       string
 	qname, qtype string
@@ -250,6 +258,7 @@ func newIngester(s *Store) *ingester {
 		answers:    map[string][]answerRef{},
 		bindings:   map[string]binding{},
 		sensors:    map[string]int64{},
+		sensorSite: map[string]int64{},
 		flowName:   map[string]string{},
 		deviceKeys: map[int64]string{},
 		traffic:    map[trafficKey]*trafficAgg{},
@@ -320,6 +329,10 @@ func (g *ingester) batch(ctx context.Context, sensor, boot string, events []wire
 	now := ms(g.s.cfg.Now())
 	sid, err := g.sensorID(ctx, sensor, now)
 	if err != nil {
+		tx.Rollback()
+		return res, nil, err
+	}
+	if g.site, err = g.siteOf(ctx, sensor, sid); err != nil {
 		tx.Rollback()
 		return res, nil, err
 	}
@@ -408,6 +421,23 @@ func (g *ingester) sensorID(ctx context.Context, name string, now int64) (int64,
 		g.sensors[name] = id
 	}
 	return id, err
+}
+
+// siteOf is the site a sensor is at now: what its batch is recorded under.
+func (g *ingester) siteOf(ctx context.Context, sensor string, sid int64) (int64, error) {
+	if gen := g.s.sitesGen.Load(); gen != g.sitesGen {
+		clear(g.sensorSite)
+		g.sitesGen = gen
+	}
+	if site, ok := g.sensorSite[sensor]; ok {
+		return site, nil
+	}
+	var site int64
+	if err := g.tx.QueryRowContext(ctx, `SELECT site_id FROM sensors WHERE id = ?`, sid).Scan(&site); err != nil {
+		return 0, err
+	}
+	g.sensorSite[sensor] = site
+	return site, nil
 }
 
 func (g *ingester) event(ctx context.Context, sid int64, sensor, boot string, ev *wire.Event) error {
@@ -758,6 +788,13 @@ func (g *ingester) hello(ctx context.Context, sid int64, sensor string, ts int64
 	if err := placeReporter(ctx, g.tx, SiteSensor, sensor, h.Site); err != nil {
 		return err
 	}
+	// Its suggestion may have moved it: what follows in the batch is recorded there.
+	delete(g.sensorSite, sensor)
+	site, err := g.siteOf(ctx, sensor, sid)
+	if err != nil {
+		return err
+	}
+	g.site = site
 	g.s.nets.addHello(sensor, h)
 	for _, ifc := range h.Interfaces {
 		if ifc.MAC == "" {
@@ -854,7 +891,7 @@ func (g *ingester) observation(ctx context.Context, sid, ts int64, typ string, d
 		ipStr = ip.String()
 	}
 	var id int64
-	err = g.tx.QueryRowContext(ctx, `INSERT INTO observations (sensor_id, ts, type, device, ip, data) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`, sid, ts, typ, device, ipStr, string(b)).Scan(&id)
+	err = g.tx.QueryRowContext(ctx, `INSERT INTO observations (sensor_id, ts, type, device, ip, data, site_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`, sid, ts, typ, device, ipStr, string(b), g.site).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -999,18 +1036,18 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 	if _, err := g.tx.ExecContext(ctx, `INSERT INTO flows (
 		sensor_id, flow_key, proto, src_ip, src_port, dst_ip, dst_port, first_seen, t_start, t_end,
 		bytes_out, bytes_in, pkts_out, pkts_in, tcp_flags, final, end_reason, app, sni, alpn, ja4, http_host, user_agent,
-		qname, client_ip, client_port, client_mac, client_device, remote_ip, remote_port, direction, multicast, vpn_session)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		qname, client_ip, client_port, client_mac, client_device, remote_ip, remote_port, direction, multicast, vpn_session, site_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sid, key, f.Proto, f.Src.String(), f.SrcPort, f.Dst.String(), f.DstPort, first, start, end,
 		f.BytesOut, f.BytesIn, f.PktsOut, f.PktsIn, f.TCPFlags, boolInt(f.Final), f.EndReason, f.App, f.SNI, f.ALPN, f.JA4, f.HTTPHost, f.UserAgent,
-		qname, client.String(), cport, devMAC, dev, remote.String(), rport, dir, boolInt(multicast), vpnSession); err != nil {
+		qname, client.String(), cport, devMAC, dev, remote.String(), rport, dir, boolInt(multicast), vpnSession, g.site); err != nil {
 		return err
 	}
 	if _, err := g.tx.ExecContext(ctx, `INSERT INTO connections (
 		flow_key, sensor_id, proto, client_ip, client_port, client_mac, client_device, remote_ip, remote_port, direction, multicast,
 		first_seen, last_seen, final, end_reason, app, sni, alpn, ja4, http_host, user_agent, qname, bytes_out, bytes_in, pkts_out, pkts_in,
-		remote_asn, remote_cc, rtt_server_us, rtt_client_us, retrans, vpn_session)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		remote_asn, remote_cc, rtt_server_us, rtt_client_us, retrans, vpn_session, site_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (flow_key) DO UPDATE SET
 			rtt_server_us = CASE WHEN excluded.rtt_server_us > 0 THEN excluded.rtt_server_us ELSE rtt_server_us END,
 			rtt_client_us = CASE WHEN excluded.rtt_client_us > 0 THEN excluded.rtt_client_us ELSE rtt_client_us END,
@@ -1034,7 +1071,7 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 			pkts_out = pkts_out + excluded.pkts_out, pkts_in = pkts_in + excluded.pkts_in`,
 		key, sid, f.Proto, client.String(), cport, devMAC, dev, remote.String(), rport, dir, boolInt(multicast),
 		first, end, boolInt(f.Final), f.EndReason, f.App, f.SNI, f.ALPN, f.JA4, f.HTTPHost, f.UserAgent, qname,
-		f.BytesOut, f.BytesIn, f.PktsOut, f.PktsIn, rasn, rcc, f.RTTServerUS, f.RTTClientUS, f.Retrans, vpnSession); err != nil {
+		f.BytesOut, f.BytesIn, f.PktsOut, f.PktsIn, rasn, rcc, f.RTTServerUS, f.RTTClientUS, f.Retrans, vpnSession, g.site); err != nil {
 		return err
 	}
 	devKey, err := g.deviceKey(ctx, dev)
@@ -1112,7 +1149,7 @@ func (g *ingester) flowRecord(ctx context.Context, sid int64, sensor, boot strin
 	if inbound {
 		sport = cport
 	}
-	g.addTraffic(trafficKey{flowKey: key, device: dev, client: client.String(), remote: remote.String(), port: int(sport), proto: int(f.Proto), name: name, app: f.App, multicast: multicast, dir: dir},
+	g.addTraffic(trafficKey{site: g.site, flowKey: key, device: dev, client: client.String(), remote: remote.String(), port: int(sport), proto: int(f.Proto), name: name, app: f.App, multicast: multicast, dir: dir},
 		start, end, first, int64(f.BytesOut), int64(f.BytesIn), rasn, rcc)
 	if start == first || f.Final {
 		detail := fmt.Sprintf("%s → %s %s", client, firstNonEmpty(name, remote.String()), portProto(int(rport), f.Proto))
@@ -1258,12 +1295,12 @@ func (g *ingester) dns(ctx context.Context, sid, ts int64, d *wire.DNS) error {
 		server = d.Server.String()
 	}
 	var id int64
-	if err := g.tx.QueryRowContext(ctx, `INSERT INTO dns (sensor_id, ts, client_ip, client_device, server_ip, proto, qname, qtype, rcode, latency_ms, answers, blocked_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-		sid, ts, d.Client.String(), dev, server, d.Proto, d.QName, d.QType, d.RCode, latency, string(answers), clip(d.BlockedBy, 300)).Scan(&id); err != nil {
+	if err := g.tx.QueryRowContext(ctx, `INSERT INTO dns (sensor_id, ts, client_ip, client_device, server_ip, proto, qname, qtype, rcode, latency_ms, answers, blocked_by, site_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		sid, ts, d.Client.String(), dev, server, d.Proto, d.QName, d.QType, d.RCode, latency, string(answers), clip(d.BlockedBy, 300), g.site).Scan(&id); err != nil {
 		return err
 	}
-	g.dnsAgg[dnsKey{bucket: hourOf(ts), device: dev, client: d.Client.String(), qname: d.QName, qtype: d.QType, rcode: d.RCode}]++
+	g.dnsAgg[dnsKey{bucket: hourOf(ts), site: g.site, device: dev, client: d.Client.String(), qname: d.QName, qtype: d.QType, rcode: d.RCode}]++
 	if d.QName == "" {
 		return nil
 	}
@@ -1885,7 +1922,7 @@ func (g *ingester) addTraffic(k trafficKey, start, end, first, bout, bin int64, 
 // hours. A record spans at most store.MaxRecordSpan, so this is a few minutes.
 func (g *ingester) addMinutes(k trafficKey, start, end, first, bout, bin int64, rasn any, cc string) {
 	add := func(bucket, flows, bo, bi int64) {
-		mk := minuteKey{bucket: bucket, device: k.device, client: k.client, remote: k.remote, port: k.port, proto: k.proto, name: k.name, app: k.app, dir: k.dir, multicast: k.multicast}
+		mk := minuteKey{bucket: bucket, site: k.site, device: k.device, client: k.client, remote: k.remote, port: k.port, proto: k.proto, name: k.name, app: k.app, dir: k.dir, multicast: k.multicast}
 		a := g.minutes[mk]
 		if a == nil {
 			a = &trafficAgg{asn: rasn, cc: cc}
@@ -1917,33 +1954,33 @@ func (g *ingester) addMinutes(k trafficKey, start, end, first, bout, bin int64, 
 
 func (g *ingester) flushRollupsTx(ctx context.Context) error {
 	for k, a := range g.traffic {
-		if _, err := g.tx.ExecContext(ctx, `INSERT INTO traffic_hourly (bucket, flow_key, client_device, client_ip, remote_ip, remote_port, proto, name, direction, app, multicast, flows, bytes_out, bytes_in, remote_asn, remote_cc)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		if _, err := g.tx.ExecContext(ctx, `INSERT INTO traffic_hourly (bucket, flow_key, client_device, client_ip, remote_ip, remote_port, proto, name, direction, app, multicast, flows, bytes_out, bytes_in, remote_asn, remote_cc, site_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (bucket, flow_key) DO UPDATE SET
 			flows = flows + excluded.flows, bytes_out = bytes_out + excluded.bytes_out, bytes_in = bytes_in + excluded.bytes_in,
 			name = CASE WHEN excluded.name != '' THEN excluded.name ELSE name END,
 			app = CASE WHEN excluded.app != '' THEN excluded.app ELSE app END,
 			remote_cc = CASE WHEN remote_asn IS NULL THEN excluded.remote_cc ELSE remote_cc END,
 			remote_asn = coalesce(remote_asn, excluded.remote_asn)`,
-			k.bucket, k.flowKey, k.device, k.client, k.remote, k.port, k.proto, k.name, k.dir, k.app, boolInt(k.multicast), a.flows, a.bout, a.bin, a.asn, a.cc); err != nil {
+			k.bucket, k.flowKey, k.device, k.client, k.remote, k.port, k.proto, k.name, k.dir, k.app, boolInt(k.multicast), a.flows, a.bout, a.bin, a.asn, a.cc, k.site); err != nil {
 			return err
 		}
 	}
 	for k, n := range g.dnsAgg {
-		if _, err := g.tx.ExecContext(ctx, `INSERT INTO dns_hourly (bucket, client_device, client_ip, qname, qtype, rcode, count) VALUES (?, ?, ?, ?, ?, ?, ?)
+		if _, err := g.tx.ExecContext(ctx, `INSERT INTO dns_hourly (bucket, client_device, client_ip, qname, qtype, rcode, count, site_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (bucket, client_device, client_ip, qname, qtype, rcode) DO UPDATE SET count = count + excluded.count`,
-			k.bucket, k.device, k.client, k.qname, k.qtype, k.rcode, n); err != nil {
+			k.bucket, k.device, k.client, k.qname, k.qtype, k.rcode, n, k.site); err != nil {
 			return err
 		}
 	}
 	for k, a := range g.minutes {
-		if _, err := g.tx.ExecContext(ctx, `INSERT INTO traffic_minute (bucket, client_device, client_ip, remote_ip, remote_port, proto, name, direction, app, multicast, flows, bytes_out, bytes_in, remote_asn, remote_cc)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		if _, err := g.tx.ExecContext(ctx, `INSERT INTO traffic_minute (bucket, client_device, client_ip, remote_ip, remote_port, proto, name, direction, app, multicast, flows, bytes_out, bytes_in, remote_asn, remote_cc, site_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (bucket, client_device, client_ip, remote_ip, remote_port, proto, name, direction, app) DO UPDATE SET
 			flows = flows + excluded.flows, bytes_out = bytes_out + excluded.bytes_out, bytes_in = bytes_in + excluded.bytes_in,
 			remote_cc = CASE WHEN remote_asn IS NULL THEN excluded.remote_cc ELSE remote_cc END,
 			remote_asn = coalesce(remote_asn, excluded.remote_asn)`,
-			k.bucket, k.device, k.client, k.remote, k.port, k.proto, k.name, k.dir, k.app, boolInt(k.multicast), a.flows, a.bout, a.bin, a.asn, a.cc); err != nil {
+			k.bucket, k.device, k.client, k.remote, k.port, k.proto, k.name, k.dir, k.app, boolInt(k.multicast), a.flows, a.bout, a.bin, a.asn, a.cc, k.site); err != nil {
 			return err
 		}
 	}

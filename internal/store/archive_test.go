@@ -311,3 +311,35 @@ func TestLateRowsJoinTheDay(t *testing.T) {
 		t.Errorf("%d rows, was %d", got, before)
 	}
 }
+
+// A row outside the default site names its site in the archive, by name; no
+// site id gets out.
+func TestArchiveNamesTheSite(t *testing.T) {
+	st, dir := archStore(t, true)
+	ctx := context.Background()
+	if _, err := st.w.Exec(`INSERT INTO sites (id, name, created) VALUES (2, 'branch', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.w.Exec(`UPDATE connections SET site_id = 2 WHERE flow_key IN (SELECT flow_key FROM connections ORDER BY flow_key LIMIT 3)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Retain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	branch := 0
+	for _, table := range []string{"connections", "traffic_hourly", "dns"} {
+		for _, r := range archiveRows(t, dir, table) {
+			if _, ok := r["site_id"]; ok {
+				t.Fatalf("%s: a site id got out: %+v", table, r)
+			}
+			if r[archive.SiteKey] == "branch" {
+				branch++
+			} else if s, ok := r[archive.SiteKey]; ok {
+				t.Errorf("%s: site %v", table, s)
+			}
+		}
+	}
+	if branch != 3 {
+		t.Errorf("%d rows name branch, want 3", branch)
+	}
+}

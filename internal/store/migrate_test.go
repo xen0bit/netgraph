@@ -106,3 +106,42 @@ func TestMigrateInbound(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Sites arrive without touching what's recorded: every existing row and
+// reporter is at the default site, and reads the same as before.
+func TestMigrateSites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ng.db")
+	db := openAt(t, path, 47)
+	ts := testutil.Base.UnixMilli()
+	for _, q := range []string{
+		`INSERT INTO sensors (id, name, first_seen, last_seen) VALUES (1, 'router', ?1, ?1)`,
+		`INSERT INTO agents (name, first_seen, last_seen) VALUES ('laptop', ?1, ?1)`,
+		`INSERT INTO connections (flow_key, sensor_id, proto, client_ip, client_port, client_device, remote_ip, remote_port, direction,
+			first_seen, last_seen, bytes_out, bytes_in, pkts_out, pkts_in) VALUES
+			('c', 1, 6, '192.168.1.20', 40000, 0, '93.184.216.34', 443, 'out', ?1, ?1, 100, 200, 3, 3)`,
+		`INSERT INTO dns (sensor_id, ts, client_ip, client_device, server_ip, proto, qname, qtype, rcode) VALUES (1, ?1, '192.168.1.20', 0, '192.168.1.1', 'udp', 'example.com', 'A', 'NOERROR')`,
+	} {
+		if _, err := db.Exec(q, ts); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+	st, err := Open(path, Config{Now: func() time.Time { return testutil.Base }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, q := range []string{
+		`SELECT site_id FROM sensors`, `SELECT site_id FROM agents`, `SELECT site_id FROM connections`, `SELECT site_id FROM dns`,
+		`SELECT id FROM sites`,
+	} {
+		var site int64
+		if err := st.r.QueryRow(q).Scan(&site); err != nil || site != DefaultSite {
+			t.Errorf("%s: %d %v", q, site, err)
+		}
+	}
+	ss, err := st.Sensors(context.Background())
+	if err != nil || len(ss) != 1 || ss[0].Site != "default" {
+		t.Errorf("sensors: %+v %v", ss, err)
+	}
+}

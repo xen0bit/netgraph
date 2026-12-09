@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -26,7 +27,7 @@ var archiveTables = []archiveTable{
 
 // Columns that mean nothing outside this database: row numbers and entity ids, whose rows
 // will be long gone. The device's MAC and label go in instead.
-var archiveDropColumns = map[string]bool{"id": true, "sensor_id": true, "client_device": true, "server_device": true, "peer_device": true}
+var archiveDropColumns = map[string]bool{"id": true, "sensor_id": true, "client_device": true, "server_device": true, "peer_device": true, "site_id": true}
 
 // recordArchiveDir notes where the archive is, for erasure to find later.
 func (s *Store) recordArchiveDir(ctx context.Context) error {
@@ -136,11 +137,20 @@ func (s *Store) archiveDay(ctx context.Context, dir archive.Dir, t archiveTable,
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
-	timeAt := -1
+	timeAt, siteAt := -1, -1
 	for i, c := range cols {
-		if c == t.timeCol {
+		switch c {
+		case t.timeCol:
 			timeAt = i
+		case "site_id":
+			siteAt = i
 		}
+	}
+	// A row outside the default site names its site, as erasure matches a MAC
+	// a device made up only at its own site. By name: the id is the database's.
+	sites, err := s.siteNames(ctx)
+	if err != nil {
+		return 0, err
 	}
 	return dir.WriteDay(t.name, day, func() (archive.Row, bool, error) {
 		if !rows.Next() {
@@ -168,6 +178,11 @@ func (s *Store) archiveDay(ctx context.Context, dir archive.Dir, t archiveTable,
 		}
 		if timeAt >= 0 {
 			row[archive.TimeKey] = vals[timeAt]
+		}
+		if siteAt >= 0 {
+			if id, _ := vals[siteAt].(int64); id > DefaultSite {
+				row[archive.SiteKey] = cmp.Or(sites[id], fmt.Sprint(id))
+			}
 		}
 		return row, true, nil
 	})

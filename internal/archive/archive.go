@@ -30,9 +30,42 @@ type Row map[string]any
 // Fields every row carries, whatever its table.
 const (
 	TimeKey   = "t"          // unix milliseconds: which day it belongs to, and how it's filtered
-	DeviceKey = "device"     // the device's MAC, if known
+	DeviceKey = "device"     // the device's key (its MAC, with its site outside the default), if known
 	MACKey    = "client_mac" // the MAC a connection's client sent from, which forgetting also matches
+	// SiteKey names the site a row was recorded at, when that isn't the
+	// default: by name, as site ids are the database's.
+	SiteKey = "site"
 )
+
+// DefaultSite is the site a row without SiteKey was recorded at.
+const DefaultSite = "default"
+
+// Match says which rows belong to a device: those naming its key, and those
+// whose client sent from its MAC at its site, or at any site for a MAC no other
+// device can hold (a vendor's, not one a device made up).
+type Match struct {
+	Device  string
+	MAC     string
+	Site    string
+	AnySite bool
+}
+
+func (m Match) has(r Row) bool {
+	if m.Device != "" && r[DeviceKey] == m.Device {
+		return true
+	}
+	if m.MAC == "" || r[MACKey] != m.MAC {
+		return false
+	}
+	if m.AnySite {
+		return true
+	}
+	site, _ := r[SiteKey].(string)
+	if site == "" {
+		site = DefaultSite
+	}
+	return site == cmp.Or(m.Site, DefaultSite)
+}
 
 const (
 	dayFormat = "2006-01-02"
@@ -347,7 +380,7 @@ func filter(f File, dry bool, drop func(Row) bool) (int64, error) {
 
 // Forget removes a device's rows everywhere, and reports how many there were. With dry set
 // it only counts.
-func (d Dir) Forget(mac string, dry bool) (int64, error) {
+func (d Dir) Forget(m Match, dry bool) (int64, error) {
 	files, err := d.List()
 	if err != nil {
 		return 0, err
@@ -356,7 +389,7 @@ func (d Dir) Forget(mac string, dry bool) (int64, error) {
 	var firstErr error
 	for _, f := range files {
 		// Carry on past a bad file: the rest should still be erased, and the error still said.
-		n, err := filter(f, dry, func(r Row) bool { return belongsTo(r, mac) })
+		n, err := filter(f, dry, m.has)
 		total += n
 		if err != nil && firstErr == nil {
 			firstErr = err
